@@ -3,7 +3,7 @@
 # setup-firewall.sh - Firewall configuration module
 #
 # This script configures the macOS application firewall for server use.
-# It enables the firewall and adds SSH to the allowed services list.
+# It enables the firewall, turns on stealth mode, and adds SSH to the allowed services list.
 #
 # Usage: ./setup-firewall.sh [--force]
 #   --force: Skip all confirmation prompts
@@ -125,6 +125,14 @@ set_section() {
   section "$1"
 }
 
+# Injectable for tests
+SOCKETFILTERFW_BIN="${SOCKETFILTERFW_BIN:-/usr/libexec/ApplicationFirewall/socketfilterfw}"
+
+# Stealth mode: the server does not answer pings or probes on closed ports.
+enable_stealth_mode() {
+  sudo -p "[Firewall setup] Enter password to enable stealth mode: " "${SOCKETFILTERFW_BIN}" --setstealthmode on
+}
+
 # FIREWALL CONFIGURATION
 #
 
@@ -132,12 +140,15 @@ set_section "Configuring Firewall"
 
 # Ensure it's on
 log "Ensuring firewall is enabled"
-sudo -p "[Firewall setup] Enter password to enable application firewall: " /usr/libexec/ApplicationFirewall/socketfilterfw --setglobalstate on
+sudo -p "[Firewall setup] Enter password to enable application firewall: " "${SOCKETFILTERFW_BIN}" --setglobalstate on
+
+log "Enabling firewall stealth mode"
+enable_stealth_mode
 
 # Add SSH to firewall allowed services
 log "Ensuring SSH is allowed through firewall"
-sudo -p "[Firewall setup] Enter password to configure SSH firewall access: " /usr/libexec/ApplicationFirewall/socketfilterfw --add /usr/sbin/sshd
-sudo /usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp /usr/sbin/sshd
+sudo -p "[Firewall setup] Enter password to configure SSH firewall access: " "${SOCKETFILTERFW_BIN}" --add /usr/sbin/sshd
+sudo "${SOCKETFILTERFW_BIN}" --unblockapp /usr/sbin/sshd
 
 show_log "✅ Firewall module completed successfully"
 
