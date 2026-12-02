@@ -49,10 +49,10 @@ For `operator`, only the NFS mount commands skip the password. `plex-setup.sh` w
 
 ## Remote access and updates
 
-- **SSH takes keys only.** `setup-ssh-access.sh` writes `/etc/ssh/sshd_config.d/000-keys-only.conf` with `PasswordAuthentication no` and `KbdInteractiveAuthentication no`. It writes the file only after it finds an authorized key for the admin account. Without a key it skips the step and warns, so a rebuild cannot lock you out. The first value for a keyword wins, and the main `sshd_config` reads every file in that folder. The `000-` prefix therefore sorts the file ahead of the macOS file `100-macos.conf`.
+- **SSH takes keys only.** `setup-ssh-access.sh` writes `/etc/ssh/sshd_config.d/000-keys-only.conf` with `PasswordAuthentication no` and `KbdInteractiveAuthentication no`. It writes the file only after `ssh-keygen -lf` accepts a key in the admin authorized keys file. The guard checks key validity, not sshd StrictModes. Without a key it skips the step and warns, so a rebuild cannot lock you out. The first value for a keyword wins, and the main `sshd_config` reads every file in that folder. The `000-` prefix therefore sorts the file ahead of the macOS file `100-macos.conf`.
 - **A separate file accepts the 1Password token.** `200-claude-env.conf` holds `AcceptEnv OP_SERVICE_ACCOUNT_TOKEN`, so the macOS-owned `100-macos.conf` stays untouched.
 - **The firewall runs in stealth mode.** `setup-firewall.sh` turns on `socketfilterfw --setstealthmode on`. The setting for signed software is unchanged.
-- **macOS updates install automatically.** `setup-auto-updates.sh` sets `AutomaticCheckEnabled`, `AutomaticDownload` and `AutomaticallyInstallMacOSUpdates` in `com.apple.SoftwareUpdate`. An update can restart the server. Automatic login of `operator` brings the media server back afterward. An older build also left a weekly download-only daemon, `com.<hostname>.softwareupdate`. Remove it by hand.
+- **macOS updates install automatically.** `setup-auto-updates.sh` sets `AutomaticCheckEnabled`, `AutomaticDownload`, `AutomaticallyInstallMacOSUpdates`, `ConfigDataInstall` and `CriticalUpdateInstall` in `com.apple.SoftwareUpdate`. An update can restart the server. Automatic login of `operator` brings the media server back afterward. An older build also left a weekly download-only daemon, `com.<hostname>.softwareupdate`. Remove it by hand.
 
 ## Homebrew permissions
 
