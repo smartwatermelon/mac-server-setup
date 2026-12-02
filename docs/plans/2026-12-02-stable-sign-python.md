@@ -207,7 +207,8 @@ Every step changes state. Run them yourself.
 ## Unverified
 
 - TCC attribution to a parent launcher for Full Disk Access and Automation
-  (only network volumes were measured, on TILSIT).
+  (only network volumes were measured, on TILSIT). Proof procedure:
+  `experiments/tcc-launcher/README.md`.
 - That a self-signed requirement satisfies these two services.
 - The python@3.12 layout on MIMOLETTE (python@3.14 on ASIAGO was measured).
 - Which brew upgrade job runs on MIMOLETTE.
