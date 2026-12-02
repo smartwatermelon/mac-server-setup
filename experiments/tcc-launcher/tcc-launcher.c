@@ -38,13 +38,44 @@ int main(int argc, char **argv) {
     }
   }
 
+  /* Block the signals until child_pid is set, so none is lost. */
+  sigset_t block, old, none;
+  sigemptyset(&block);
+  sigemptyset(&none);
+  for (size_t i = 0; i < sizeof sigs / sizeof sigs[0]; i++) {
+    sigaddset(&block, sigs[i]);
+  }
+  if (sigprocmask(SIG_BLOCK, &block, &old) != 0) {
+    perror("tcc-launcher: sigprocmask");
+    return 70;
+  }
+
+  /* The child starts with an empty mask, not the blocked one. */
+  posix_spawnattr_t attr;
+  int err = posix_spawnattr_init(&attr);
+  if (err == 0) {
+    err = posix_spawnattr_setsigmask(&attr, &none);
+    if (err == 0) {
+      err = posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGMASK);
+    }
+  }
+  if (err != 0) {
+    fprintf(stderr, "tcc-launcher: spawn attributes: %s\n", strerror(err));
+    return 70;
+  }
+
   pid_t pid;
-  int err = posix_spawn(&pid, argv[1], NULL, NULL, &argv[1], environ);
+  err = posix_spawn(&pid, argv[1], NULL, &attr, &argv[1], environ);
+  posix_spawnattr_destroy(&attr);
   if (err != 0) {
     fprintf(stderr, "tcc-launcher: cannot spawn %s: %s\n", argv[1], strerror(err));
     return 127;
   }
   child_pid = pid;
+  if (sigprocmask(SIG_SETMASK, &old, NULL) != 0) {
+    perror("tcc-launcher: sigprocmask");
+    return 70;
+  }
 
   int status = 0;
   while (waitpid(pid, &status, 0) < 0) {
