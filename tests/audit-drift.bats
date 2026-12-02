@@ -51,6 +51,7 @@ CURRENT_SCRIPT_SECTION=test
 set_section() { :; }
 STUBS
   {
+    sed -n "/^SSH_KEYGEN_BIN=/p" "${SSH_SCRIPT}"
     extract "${SSH_SCRIPT}" has_authorized_key
     extract "${SSH_SCRIPT}" write_sshd_dropin
     extract "${SSH_SCRIPT}" ensure_keys_only_ssh
@@ -84,8 +85,24 @@ teardown() {
   [ ! -e "${SSHD_CONFIG_DIR}/000-keys-only.conf" ]
 }
 
+@test "keys-only: a fake ssh-ed25519 line with a bad body is not a key" {
+  echo 'ssh-ed25519 AAAAC3Nza-garbage test@host' >"${TEST_TMPDIR}/ak"
+  run ensure_keys_only_ssh "${TEST_TMPDIR}/ak"
+  [[ "${output}" == *"SKIPPED"* ]]
+  [ ! -e "${SSHD_CONFIG_DIR}/000-keys-only.conf" ]
+}
+
+@test "keys-only: a truncated real key is not a key" {
+  ssh-keygen -q -t ed25519 -N '' -f "${TEST_TMPDIR}/k"
+  cut -c1-40 "${TEST_TMPDIR}/k.pub" >"${TEST_TMPDIR}/ak"
+  run ensure_keys_only_ssh "${TEST_TMPDIR}/ak"
+  [[ "${output}" == *"SKIPPED"* ]]
+  [ ! -e "${SSHD_CONFIG_DIR}/000-keys-only.conf" ]
+}
+
 @test "keys-only: with a key, writes exactly the two settings" {
-  echo 'ssh-ed25519 AAAAC3Nza test@host' >"${TEST_TMPDIR}/ak"
+  ssh-keygen -q -t ed25519 -N '' -f "${TEST_TMPDIR}/k"
+  cp "${TEST_TMPDIR}/k.pub" "${TEST_TMPDIR}/ak"
   run ensure_keys_only_ssh "${TEST_TMPDIR}/ak"
   [ "$status" -eq 0 ]
   local content
@@ -95,7 +112,8 @@ KbdInteractiveAuthentication no" ]
 }
 
 @test "keys-only: second run is idempotent and does not rewrite" {
-  echo 'ssh-ed25519 AAAAC3Nza test@host' >"${TEST_TMPDIR}/ak"
+  ssh-keygen -q -t ed25519 -N '' -f "${TEST_TMPDIR}/k"
+  cp "${TEST_TMPDIR}/k.pub" "${TEST_TMPDIR}/ak"
   ensure_keys_only_ssh "${TEST_TMPDIR}/ak" >/dev/null
   touch -t 200001010000 "${SSHD_CONFIG_DIR}/000-keys-only.conf"
   touch -t 200101010000 "${TEST_TMPDIR}/ref"
@@ -127,10 +145,10 @@ AcceptEnv OP_SERVICE_ACCOUNT_TOKEN" >/dev/null
   grep -q 'enable_stealth_mode$' "${FIREWALL_SCRIPT}"
 }
 
-@test "software update: writes the three automatic-install keys" {
+@test "software update: writes the five automatic-install keys" {
   run setup_softwareupdate
   [ "$status" -eq 0 ]
-  for key in AutomaticCheckEnabled AutomaticDownload AutomaticallyInstallMacOSUpdates; do
+  for key in AutomaticCheckEnabled AutomaticDownload AutomaticallyInstallMacOSUpdates ConfigDataInstall CriticalUpdateInstall; do
     grep -Fxq "defaults write /test/com.apple.SoftwareUpdate ${key} -bool true" "${CALLS}"
   done
 }

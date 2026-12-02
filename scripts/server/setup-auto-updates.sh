@@ -407,12 +407,12 @@ setup_mas_updates() {
 # Owner decision 2026-12-02: macOS updates install automatically.
 # Auto-login brings the media server back after the restart.
 
-# Install needs the check and the download switched on as well.
+# These keys match the live machine. The check key is explicit intent.
 
 # Injectable for tests
 DEFAULTS_BIN="${DEFAULTS_BIN:-/usr/bin/defaults}"
 SOFTWAREUPDATE_PLIST="${SOFTWAREUPDATE_PLIST:-/Library/Preferences/com.apple.SoftwareUpdate}"
-SOFTWAREUPDATE_KEYS=(AutomaticCheckEnabled AutomaticDownload AutomaticallyInstallMacOSUpdates)
+SOFTWAREUPDATE_KEYS=(AutomaticCheckEnabled AutomaticDownload AutomaticallyInstallMacOSUpdates ConfigDataInstall CriticalUpdateInstall)
 
 setup_softwareupdate() {
   set_section "macOS Software Update (Automatic Install)"

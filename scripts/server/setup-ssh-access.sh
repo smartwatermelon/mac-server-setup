@@ -148,11 +148,12 @@ check_success() {
 # The first value for a keyword wins, so file names sort by priority.
 SSHD_CONFIG_DIR="${SSHD_CONFIG_DIR:-/etc/ssh/sshd_config.d}"
 
-# Succeeds when the file holds at least one public key line.
-# An empty or comment-only file must not unlock the keys-only step.
+# Succeeds when ssh-keygen finds at least one valid key in the file.
+# A garbage, truncated or comment-only file must not unlock keys-only.
+SSH_KEYGEN_BIN="${SSH_KEYGEN_BIN:-/usr/bin/ssh-keygen}"
 has_authorized_key() {
   local key_file="$1"
-  [[ -s "${key_file}" ]] && grep -Eq '^(ssh-|ecdsa-|sk-)' "${key_file}" 2>/dev/null
+  [[ -s "${key_file}" ]] && "${SSH_KEYGEN_BIN}" -lf "${key_file}" >/dev/null 2>&1
 }
 
 # Write a sshd drop-in with this exact content. Idempotent.
