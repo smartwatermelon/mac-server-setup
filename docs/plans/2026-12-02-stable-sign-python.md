@@ -1,8 +1,9 @@
 # Stable privacy grants for a Python LaunchAgent (MIMOLETTE)
 
-Date: 2026-12-02. Status: plan. Option B is proven for Full Disk Access and
-Automation on MIMOLETTE (see "Proof result" below). The launcher is hand
-installed there; the real implementation is not built.
+Date: 2026-12-02. Status: plan, decisions made 2026-12-02. Option B is
+proven for Full Disk Access and Automation on MIMOLETTE (see "Proof
+result"). The launcher is hand installed there, ad hoc signed. The real
+implementation is not built.
 
 ## Problem
 
@@ -32,12 +33,38 @@ stop matching. Request: "apply stable-sign to python as well".
   requirement becomes `identifier "<id>" and certificate root = H"<sha1>"`
   (`:95`). A copy at a new path prompts again.
 
+### How the identity is made and used (read from the source)
+
+- `stable-sign.sh:199-201`: `openssl req -x509 -newkey rsa:2048 -sha256
+  -days 3650 -nodes`. The certificate is self-signed, with EKU codeSigning,
+  `CA:false`, CN `<HOSTNAME> Local Code Signing`, O `mac-server-setup`
+  (`:184-197`).
+- `:205-210`: the key and certificate become a PKCS#12 file with a random
+  one-time password and legacy PBE algorithms. `security import` cannot
+  read OpenSSL 3's default encryption (`stable-signing.md:151-152`).
+- `:216-217`: `sudo -n security import ... -k System.keychain -T
+  /usr/bin/codesign -T /usr/bin/security`. There is no `-x` flag. The
+  component doc shows only `-T /usr/bin/codesign` (`stable-signing.md:145-146`).
+  The script and the doc disagree.
+- `:221`: the temp directory with the clear key is deleted. So the only copy
+  of TILSIT's private key is in TILSIT's System keychain.
+- `:150-169`: the identity is found by its label, and `cert_sha1` reads its
+  SHA-1 from `security find-identity`. `:171-179`: if no identity has that
+  label, the script creates a new one without asking.
+- `:302`: `codesign -f -s <sha1> --identifier <prefix>.<bin> --keychain
+  System.keychain`. Signing is by hash, not by label.
+- No trust setting is added. `find-identity -v` hides the identity as
+  untrusted, and codesign still signs with it (`:151-152`,
+  `stable-signing.md:153-157`).
+- Expiry: 3650 days. TILSIT's identity was made about 2026-09, so it expires
+  about 2036-09 (inferred from the doc's "until 2036", `stable-signing.md:158`).
+
 ## Findings
 
 ### 1. Does it work for Full Disk Access and Automation?
 
-**Proven for option B on MIMOLETTE, 2026-12-02** (see "Proof result"). The
-text below is the state before that run.
+**Proven for option B with an ad hoc launcher on MIMOLETTE, 2026-12-02**
+(see "Proof result"). The text below is the state before that run.
 
 - Every TILSIT measurement used `kTCCServiceSystemPolicyNetworkVolumes`
   (`stable-signing.md:78-90`). The Full Disk Access mention in
@@ -95,33 +122,22 @@ mirrored launcher would also exec the Cellar `Python.app`.
 ### 3. Running it on MIMOLETTE
 
 MIMOLETTE is built from the separate repo `smartwatermelon/mac-dev-server-setup`
-(`config/config.conf:4` `SERVER_NAME=MIMOLETTE`). Its
-`scripts/server/setup-auto-updates.sh` writes a 04:30 LaunchDaemon,
-`com.<host>.brew-upgrade`, with no stable-sign hook. The dotfiles
-`updates` job (`com.andrewrich.updates`, 03:55) may also run there. Which
-of the two runs on MIMOLETTE is not checked. The owner can check with:
-
-```bash
-ls /Library/LaunchDaemons/ ~/Library/LaunchAgents/ | grep -E 'brew-upgrade|updates'
-```
-
-Option B below needs no hook after an upgrade, so this matters only for A.
-Questions 4 and 5 are answered by the verification procedure and by
-implementation step 6.
+(`config/config.conf:4` `SERVER_NAME=MIMOLETTE`). Option B needs no hook
+after a brew upgrade, so which upgrade job runs there no longer matters.
 
 ## Options
 
 | | Grant survives upgrade | Python security updates | Complexity | Silent breakage |
 | --- | --- | --- | --- | --- |
 | **A** Mirror and re-sign the whole framework under `/usr/local/stable/python@3.12/` | Yes, if re-signed after each upgrade | Yes, after each re-sync | High: rewrite install names, re-sign every Mach-O, re-point `pyvenv.cfg` and the venv symlinks, add a hook on MIMOLETTE | A missed re-sync runs a stale or broken interpreter; extension modules that `brew cleanup` deletes |
-| **B** Signed spawn-and-wait launcher at a fixed path, as the LaunchAgent program | Yes, if responsibility works as on TILSIT; nothing changes on upgrade | Yes, Homebrew as now | Low: about 40 lines of C and an install step | Attribution unproven for these two services; a rebuild of the launcher needs a re-grant |
+| **B** Signed spawn-and-wait launcher at a fixed path, as the LaunchAgent program | Yes (proven with a new interpreter, see below) | Yes, Homebrew as now | Low: about 100 lines of C and an install step | A rebuild of an ad hoc launcher needs a re-grant |
 | **C** Minimal `.app` wrapper that spawns Python | Same as B | Yes | Medium: B plus a bundle, Info.plist and bundle signing | Same as B; bundle-ID keying is not measured |
 | **D** `brew pin python@3.12` | Yes | **No** | Trivial | No security fixes; the pin is easy to forget |
 | **E** uv standalone Python at a fixed path, re-signed once | Yes, until updated | Only by hand; each update moves the path | Medium | Unpatched Python; a new uv path breaks the grant |
 
 A plain `exec` launcher does not work: the exec replaces it with
-`Python.app`. Starting the job with `/bin/bash` (which already has Full
-Disk Access on MIMOLETTE) also does not work: by the TILSIT rule, Python
+`Python.app`. `/bin/bash` already has Full Disk Access on MIMOLETTE.
+Starting the job with it also does not work: by the TILSIT rule, Python
 would become the responsible process.
 
 ## Recommendation
@@ -129,83 +145,277 @@ would become the responsible process.
 **B: a spawn-and-wait launcher.** It moves the grant off the interpreter,
 so `python@3.12` upgrades change nothing that TCC keys on, and Python
 still gets Homebrew updates. MIMOLETTE needs no post-upgrade hook, and
-TILSIT's `STABLE_TARGETS` stays as it is. It reuses the mechanism TILSIT
-measured (a parent binary responsible for its children). The cost:
-attribution is unproven for Full Disk Access and Automation, so the
-verification procedure must pass first.
+TILSIT's `STABLE_TARGETS` stays as it is.
 
-## Open decisions for the owner
+## Decisions (owner, 2026-12-02)
 
-1. **Do we sign the launcher with a new identity in MIMOLETTE's System
-   keychain, or keep it ad hoc?**
-   - Identity: rebuilds keep the grant. Risk: it changes the keychain (back
-     up the keychain first), and the certificate expires in 10 years.
-   - Ad hoc, built once and never rebuilt: no keychain change. Risk: any
-     rebuild (new compiler, code fix) changes the cdhash and needs one
-     attended re-grant.
-2. **Which repo holds the launcher?**
-   - `mac-server-setup`: it sits next to stable-sign. Risk: this repo is
-     TILSIT's, so MIMOLETTE would depend on it.
-   - `mac-dev-server-setup`: it is MIMOLETTE's setup repo. Risk: the
-     signing knowledge is split across two repos.
-   - The notes-mcp repo: it sits with its plist. Risk: the next service
-     with the same need copies it.
-3. **Do we pin `python@3.12` until B is proven?** Yes: no surprise prompt.
-   Risk: no Python security fixes meanwhile. No: risk of an unnoticed
-   outage if an upgrade lands first.
-4. **Where does the alert go: ntfy (with a tap-through link) or email?**
-   The risk is one more channel to watch.
+1. **Signing: a real identity, shared by all Macs.** The launcher is signed
+   with an identity in the System keychain, as stable-sign does on TILSIT.
+   It is not ad hoc. One identity serves TILSIT, MIMOLETTE and ASIAGO. The
+   master copy is in 1Password. No per-machine identities.
+2. **Home: this repo.** The launcher and its installer live in
+   `mac-server-setup`. `mac-dev-server-setup` takes them from here.
+3. **No pin of `python@3.12`.** Dropped: the launcher is already live by
+   hand on MIMOLETTE.
+4. **Alert by email, not ntfy.** The owner: "this isn't a critical service."
+   A lost grant must still be loud and obvious, never only a log line or a
+   dialog. One email per failure, not repeated.
 
-## Implementation steps (assuming decision 2 = this repo)
+Out of scope here: "fewer keychains per machine" is a separate long-term
+goal. "Move secrets out of keychains" was rejected.
 
-1. `app-setup/templates/stable-launch.c`: spawn `argv[1..]` (an absolute
-   path is required), forward TERM/INT/HUP, and exit with the child's
-   status. Do not exec.
-2. `app-setup/stable-launch-setup.sh`: build with `/usr/bin/cc` into
-   `/usr/local/stable/launchers/notes-mcp-launch` (owner admin, mode 755).
-   Sign per decision 1 with the identifier `local.<host>.stable.notes-mcp-launch`.
-   Store the source hash and rebuild only when it changes. Print
-   `codesign -d -r-`.
-3. `tests/stable-launch.bats`: compile the real launcher in a temp dir.
-   Test exit-status passthrough, signal forwarding, that the child's parent
-   is the launcher, and that a second setup run does not rebuild. Mock
-   `codesign`.
-4. `docs/components/stable-signing.md`: add a section "Interpreters
-   (Python)" with an anchor for the alert link. Add the new files to the
-   Stable Signing list in `CLAUDE.md`.
-5. notes-mcp (repo to be found): the plist `ProgramArguments` becomes
-   `[launcher, venv python, -m, notes_mcp]`. Change `/health` to test the
-   real access (list the Notes group container, plus one Apple Event if the
-   service uses them). Today it reports "interpreter moved", which under B
-   is true on every upgrade.
-6. The check: a LaunchAgent probes `/health` every 15 minutes. After 1 hour
-   of continuous failure it sends one page: "Notes MCP on MIMOLETTE cannot
-   read Notes; its privacy grant is probably lost. Go here to investigate:
-   <doc anchor>". It sends "recovered" only after a page.
+## Design: one shared signing identity
 
-## Verification procedure (owner, on MIMOLETTE, at the screen or over Screen Sharing)
+### What the requirement depends on
 
-Every step changes state. Run them yourself.
+- Verified (TILSIT, network volumes, `stable-signing.md:92-96`): a binary
+  signed with the self-signed identity gets the requirement
+  `identifier "<id>" and certificate root = H"<sha1>"`.
+- Inferred from that text: the requirement names only the identifier and
+  the certificate hash. It names nothing about the Mac. So the same
+  certificate and identifier should give the same requirement on any Mac.
+  Not measured.
+- Assumed: a self-signed requirement satisfies Full Disk Access and
+  Automation. The proof used an ad hoc launcher only. Task 7 tests this.
+- Verified for network volumes only (`stable-signing.md:88`): TCC also
+  keys on the path. A copy at a new path prompted again. Assumed for Full
+  Disk Access and Automation.
 
-1. In a second window, watch for prompts:
-   `log stream --predicate 'eventMessage CONTAINS "AUTHREQ"'`.
-2. Install the launcher (step 2) and the new plist, then run
-   `launchctl bootout gui/$(id -u)/com.andrewrich.notes-mcp` and
-   `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.andrewrich.notes-mcp.plist`.
-3. Add the launcher path to Full Disk Access by hand. Answer the Automation
-   prompt once. Check that `curl -s localhost:<port>/health` returns 200.
-4. Record `codesign -d -r- /usr/local/stable/launchers/notes-mcp-launch`.
-5. Simulate an upgrade: copy `Python.app` to a scratch path. Re-sign the
-   copy ad hoc with a different identifier, so it has a new path and a new
-   cdhash. Run `<launcher> <copy>/Contents/MacOS/Python -I probe.py`, where
-   the probe lists the Notes container. Expect success and no new
-   `AUTHREQ` line.
-6. Negative control: run the same copy without the launcher. Expect a
-   denial, or a prompt that you answer "Don't Allow". This proves that the
-   probe detects a missing grant.
-7. With option 1 = identity: run setup with `--force` and restart the job.
-   The step 4 output must not change, and `/health` must return 200 with no
-   prompt.
+### Master copy and distribution
+
+- The master is one PKCS#12 file (certificate plus private key) with a
+  strong password. It is stored in 1Password as a file attachment. The
+  password is a separate field of the same item.
+- Do not store it as PEM text in a 1Password text field. A known issue:
+  1Password flattens PEM line breaks.
+- Each Mac imports the file into `/Library/Keychains/System.keychain` with
+  `-T /usr/bin/codesign`. The same legacy PBE algorithms apply, as in
+  `stable-sign.sh:207-209`.
+- Back up and verify the System keychain on that Mac before every import.
+  This is a standing rule for every keychain change.
+- No trust setting is needed. Verified for codesign on TILSIT
+  (`stable-signing.md:153-157`). Not checked on MIMOLETTE or ASIAGO.
+- Every consumer pins the identity by SHA-1 from config, for example
+  `CODESIGN_IDENTITY_SHA1`. It never finds it by label, and it never
+  creates one. A missing or different identity is a hard error.
+
+### If TILSIT's identity becomes the master
+
+- TILSIT's stable binaries keep their requirement, so no re-grant there.
+  This is inferred: the certificate hash does not change.
+- Its private key must be exported from TILSIT's System keychain. `man
+  security` says `-x` makes a key non-extractable, and `:216-217` did not
+  pass `-x`. So the key is probably exportable. Not tested.
+- The export may need an admin password or a GUI approval. Not tested.
+- The label stays `TILSIT Local Code Signing` on every Mac. That is only a
+  name, but it may confuse. Pinning by SHA-1 makes the label irrelevant.
+
+### If a new identity becomes the master
+
+- It can be made on one Mac in a temp directory, straight into 1Password,
+  and never written to a keychain with an extractable key.
+- TILSIT's stable binaries (`podman-remote`, `gtimeout`, `bash`) change
+  requirement. `stable-signing.md:158-160` says this costs one prompt per
+  binary.
+- On TILSIT an unanswered prompt blocks services. Measured stalls: 35
+  minutes on 2026-09-03 and 19 hours on 2026-09-17
+  (`stable-signing.md:16-20`, `:42-50`). So the switch needs someone at the
+  screen.
+
+### MIMOLETTE's switch from ad hoc to the shared identity
+
+- The installed launcher's grant is on its cdhash (`experiments/tcc-launcher/README.md`,
+  Result). A signed binary has a new requirement. Assumed: TCC treats it as
+  a new client.
+- So the switch needs one attended Full Disk Access grant and one attended
+  Automation click. It is done once.
+
+## Design: the launcher's home and install flow
+
+### In this repo
+
+- `app-setup/templates/tcc-launcher.c`: promoted unchanged from
+  `experiments/tcc-launcher/tcc-launcher.c`. Its tests move with it from
+  `tests/tcc-launcher.bats`.
+- `app-setup/tcc-launcher-setup.sh <name> <identifier>`: one installer for
+  any Mac. It does these steps:
+  1. Check that the identity with the configured SHA-1 is present. Fail
+     loudly if not.
+  2. Build with `/usr/bin/cc` in a temp directory. The proof built on
+     MIMOLETTE, so a compiler is there.
+  3. Sign with `codesign -f -s <sha1> --identifier <identifier>`.
+  4. Verify with `codesign -v -R='identifier "<id>" and certificate root =
+     H"<sha1>"'`.
+  5. Install with `sudo install -o root -g wheel -m 755` into
+     `/usr/local/libexec/tcc-launcher-<name>`. That is the proven path. A
+     root-owned file is a stronger boundary than stable-sign's admin-owned
+     mirror.
+  6. Store the source SHA-256 next to it. Rebuild only when the source
+     changes, or with `--force`.
+  7. Print `codesign -d -r-` so the owner can compare it with the last run.
+- The installer does not change any plist and does not grant anything.
+
+### Identifier
+
+The proof used `local.tcc-launcher.notes-mcp`, with no host. Stable-sign
+uses `local.<host>.stable.<bin>`. A per-host identifier keeps a binary from
+one Mac from matching a grant on another, unless someone re-signs it. It
+gives no protection against a leaked key. Recommendation:
+`local.<host>.tcc-launcher.<name>`, to match stable-sign. Either choice is
+cheap to change before the first signed grant.
+
+### How mac-dev-server-setup takes it
+
+- Verified: its local clone is `~/Developer/mac-dev-server-setup` (by
+  origin URL). It has no `.gitmodules` and no code that fetches from this
+  repo.
+- Verified: its setup package comes from `prep-airdrop.sh`, which copies
+  only its own `app-setup/*.sh` (`prep-airdrop.sh:703-709`).
+- The options are in "Open questions" below.
+
+## Design: the grant-loss alert
+
+### What exists
+
+- This repo: `app-setup/templates/alert-lib.sh` sends email through msmtp
+  and Gmail (`docs/components/msmtp-alert-email.md`). `msmtp-setup.sh`
+  installs it. The account name is a variable (`OPERATOR_USERNAME`,
+  `msmtp-setup.sh:45`).
+- `alert_transition` sends once when a condition turns bad. With
+  `ALERT_REMINDER_SECONDS` unset it does not repeat. It sends one
+  "RESOLVED" email when the condition clears (`alert-lib.sh:162-176`).
+- A failed send is retried on the next run. It is logged as `ERROR`
+  (`alert-lib.sh:117-119`, `:169-170`). That log line is all that remains if
+  mail is broken.
+- mac-dev-server-setup: `msmtp` is in `config/formulae.txt:56-58`, for
+  ralph-burndown's nightly failure emails. The comment names a script
+  `bootstrap-msmtp-keychain.sh` in ralph-burndown. No local clone of
+  ralph-burndown exists, so its config was not read.
+- Its automount spec deferred email because no root-owned msmtp config
+  exists (`docs/specs/2026-04-24-external-storage-automount-design.md:157-158`).
+- No ntfy code exists in either repo.
+
+### The check
+
+- A LaunchAgent on MIMOLETTE runs every 15 minutes. It reads
+  `curl -s localhost:18792/health` and parses `"database"`.
+- Verified signal (Result, step 3): a lost grant gives
+  `"database":"unreachable: OperationalError"`. A healthy service gives
+  `"database":"ok"`. The HTTP status is not the signal: it is 503 whenever
+  Notes.app is closed.
+- Bad means `"database"` is not `ok`, or no answer at all, for 1 hour.
+- It uses `alert_transition` with no reminder. Subject example: "Notes MCP on
+  MIMOLETTE cannot read Notes; its privacy grant is probably lost". The
+  body links the doc anchor from task 9.
+- So `/health` already reports the grant. The old step that changed
+  `/health` in notes-mcp is not needed for Full Disk Access.
+
+## Implementation tasks (in order)
+
+These replace the earlier "Implementation steps". The old path
+`/usr/local/stable/launchers/` is dropped for the proven
+`/usr/local/libexec/` path.
+
+1. **stable-sign.sh: pin the identity by SHA-1.** Add a
+   `SIGNING_IDENTITY_SHA1` setting. When set, find the identity by hash,
+   and fail if it is missing. Never create one in that mode. Tests in
+   `tests/stable-sign.bats`.
+2. **Fix the ACL mismatch** between `stable-sign.sh:217` and
+   `stable-signing.md:145-146`, after open question 2 is answered.
+3. **Make the master identity** (open question 1). Store the `.p12` and
+   its password in 1Password. Record its SHA-1 in each repo's config.
+   Owner task, with a written runbook.
+4. **Import procedure** in `docs/components/stable-signing.md`: back up the
+   keychain, verify the backup, import, then check with `security
+   find-identity -p codesigning System.keychain`.
+5. **Promote the launcher**: move `tcc-launcher.c` and its tests into
+   `app-setup/templates/` and `tests/`. Remove `experiments/tcc-launcher/`
+   after task 8.
+6. **Write `app-setup/tcc-launcher-setup.sh`** as designed above, with
+   `tests/tcc-launcher-setup.bats`. Mock `codesign`, `security` and `sudo`.
+   Stub every destructive command.
+7. **MIMOLETTE switch (owner, attended).** Import the identity. Run the
+   installer for `notes-mcp`. Grant Full Disk Access to the new binary.
+   Answer the Automation prompt. Check `"database":"ok"`. Then run the
+   installer with `--force` and restart the job. The requirement must not
+   change, and no prompt may appear. This proves the self-signed
+   requirement for both services.
+8. **Wire mac-dev-server-setup** per open question 4, in that repo.
+9. **Docs**: a section "Interpreters (Python)" in
+   `docs/components/stable-signing.md`, with an anchor for the alert link.
+   Add the new files to the Stable Signing list in `CLAUDE.md`.
+10. **Email on MIMOLETTE** per open question 5, then the health-check
+    LaunchAgent. Test with a forced bad state and confirm one email arrives.
+11. **Later, owner, attended:** a real `brew upgrade` of python@3.12 and a
+    reboot. Confirm `"database":"ok"` and no prompt each time.
+
+## Open questions for the owner
+
+1. **Which identity becomes the master?**
+   - TILSIT's existing one. No re-grant on TILSIT. Risk: its key was made
+     by a script and kept with an extractable key and a wide ACL. Its
+     export is untested.
+   - A new one. A clean key that never sat in a keychain as extractable.
+     Risk: one attended prompt per stable binary on TILSIT, where missed
+     prompts stalled services for hours.
+   - Recommendation: TILSIT's, if task 3 shows the export works without
+     trouble. A new key only if you want to be rid of the wide ACL.
+2. **How far may a leaked key reach?** With one identity, a leaked key lets
+   code on any of your Macs satisfy every grant made to that identity.
+   The path check still applies, so the code must also sit at a granted
+   path.
+   - Today's TILSIT import lets any local user sign with the key (verified,
+     `stable-signing.md:161-165`). It also lists `/usr/bin/security` in the
+     ACL. Whether a non-admin can export the key that way is not tested.
+   - Option: import with `-x` (non-extractable) and only `-T
+     /usr/bin/codesign` on every Mac. Then only 1Password holds an
+     exportable copy. Risk: none known; untested.
+   - Option: keep the current ACL. Risk: any account on any Mac may be
+     able to copy the key that works on all of them.
+   - Recommendation: `-x` and codesign only, on every Mac.
+3. **The launcher runs any program it is given.** The proof's probe
+   LaunchAgent used it to give python@3.14 and osascript Full Disk Access
+   and Automation. Anyone who can write a LaunchAgent for your user gets
+   the launcher's grants.
+   - Option: compile the allowed program path into each launcher. Risk: a
+     venv rebuild or a new path needs a rebuild and a check.
+   - Option: keep it general. Risk: as above; same as any granted shell.
+   - Recommendation: compile in the target (the venv `python` path). The
+     venv path is stable across Python upgrades.
+4. **How does mac-dev-server-setup take the code?**
+   - Its `prep-airdrop.sh` downloads the files from a pinned commit of
+     this public repo and checks SHA-256. Risk: a manual bump to update.
+   - Git submodule. Risk: submodule pitfalls already met in other repos.
+   - Copy the files in, with a CI check against a pinned upstream commit.
+     Risk: copies drift; drifted copies are a known pattern here.
+   - Recommendation: pinned download with a checksum.
+5. **How is email sent from MIMOLETTE?**
+   - Reuse ralph-burndown's msmtp setup. Risk: not read; it may store the
+     password in a keychain a LaunchAgent cannot unlock.
+   - Run this repo's `msmtp-setup.sh` and `alert-lib.sh` there. Risk: a
+     second Gmail App Password, or a shared one, to manage.
+   - An HTTP email API with curl. Risk: a new account and a new secret.
+   - Mail.app through osascript. Risk: needs a GUI session and its own
+     Automation grant, which is the very thing that can break.
+   - Recommendation: this repo's `msmtp-setup.sh` and `alert-lib.sh`,
+     after checking ralph-burndown's config does not already serve.
+6. **Is a broken mail path loud enough?** If msmtp fails, the alert is only
+   an `ERROR` log line.
+   - Option: also show a macOS notification on a failed send. Risk: only
+     seen at the screen.
+   - Option: a weekly "still alive" email. Risk: one more routine email.
+   - Recommendation: the weekly email; its absence is the signal.
+7. **Does the "RESOLVED" email count against "once per failure"?** Today
+   `alert_transition` sends it. Recommendation: keep it, since it closes the
+   loop.
+8. **Who checks expiry?** TILSIT's certificate expires about 2036-09.
+   Nothing warns before that. Recommendation: the installer warns when
+   fewer than 365 days remain.
+
+## Verification procedure
+
+Replaced. The proof below covers attribution. Task 7 covers the signed
+binary. Task 11 covers a real upgrade and a reboot.
 
 ## Proof result (2026-12-02, MIMOLETTE)
 
@@ -226,14 +436,29 @@ in its "Result" section.
 - Still unproven: an actual `brew upgrade` of python@3.12, a reboot, and a
   rebuild of the launcher.
 
-## Unverified
+## Verified and assumed
 
-- TCC attribution across a real `brew upgrade` of python@3.12, a reboot, and
-  a launcher rebuild. Full Disk Access and Automation attribution to the
-  parent launcher is proven (above).
-- That a self-signed requirement satisfies these two services.
+Verified:
+
+- Full Disk Access and Automation attribute to the ad hoc launcher (proof,
+  above).
+- How stable-sign makes, imports and finds its identity (source lines
+  cited above).
+- `/health` reports a lost grant in `"database"` (proof, step 3).
+- `alert_transition` sends once and does not repeat by default
+  (`alert-lib.sh:162-176`).
+- No email or ntfy code exists in mac-dev-server-setup. It has the `msmtp`
+  formula only.
+
+Assumed, with the task that tests it:
+
+- A self-signed requirement satisfies Full Disk Access and Automation
+  (task 7).
+- The same certificate gives the same requirement on another Mac (task 7).
+- TILSIT's key can be exported (task 3).
+- Full Disk Access and Automation also key on the path (not planned; only
+  measured for network volumes).
+- A signed launcher counts as a new client and needs a re-grant (task 7).
+- The behaviour across a real `brew upgrade` and a reboot (task 11).
 - The python@3.12 layout on MIMOLETTE (python@3.14 on ASIAGO was measured).
-- Which brew upgrade job runs on MIMOLETTE.
-- The notes-mcp source: whether it uses Apple Events, and what the
-  `/health` 503 check compares. Both come from the brief; the source was
-  not found locally.
+- Whether notes-mcp needs Apple Events. The proof tested osascript only.
