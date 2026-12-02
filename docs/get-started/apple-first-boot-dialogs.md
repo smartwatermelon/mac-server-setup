@@ -95,7 +95,7 @@ When setting up the Mac Mini for the first time, you'll encounter these Apple di
 ##### 7.2.9 Software Updates
 
 - **Action**: Configure automatic update preferences
-- **Recommendation**: Enable automatic security updates, manual for system updates
+- **Recommendation**: Enable automatic installation of macOS updates. The setup script also sets this
 
 ### 8. Continue Setup
 

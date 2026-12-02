@@ -47,6 +47,21 @@ For `operator`, only the NFS mount commands skip the password. `plex-setup.sh` w
 
 `first-boot.sh` creates `operator` with `sysadminctl` and passes the administrator credentials so that the account gets a SecureToken. Without a SecureToken, the Passwords app rejects the correct password for the account. See [`first-boot.sh`](https://github.com/smartwatermelon/mac-server-setup/blob/main/scripts/server/first-boot.sh).
 
+## Remote access and updates
+
+- **SSH takes keys only.** `setup-ssh-access.sh` writes `/etc/ssh/sshd_config.d/000-keys-only.conf` with `PasswordAuthentication no` and `KbdInteractiveAuthentication no`. It writes the file only after it finds an authorized key for the admin account. Without a key it skips the step and warns, so a rebuild cannot lock you out. The first value for a keyword wins, and the main `sshd_config` reads every file in that folder. The `000-` prefix therefore sorts the file ahead of the macOS file `100-macos.conf`.
+- **A separate file accepts the 1Password token.** `200-claude-env.conf` holds `AcceptEnv OP_SERVICE_ACCOUNT_TOKEN`, so the macOS-owned `100-macos.conf` stays untouched.
+- **The firewall runs in stealth mode.** `setup-firewall.sh` turns on `socketfilterfw --setstealthmode on`. The setting for signed software is unchanged.
+- **macOS updates install automatically.** `setup-auto-updates.sh` sets `AutomaticCheckEnabled`, `AutomaticDownload` and `AutomaticallyInstallMacOSUpdates` in `com.apple.SoftwareUpdate`. An update can restart the server. Automatic login of `operator` brings the media server back afterward. An older build also left a weekly download-only daemon, `com.<hostname>.softwareupdate`. Remove it by hand.
+
+## Homebrew permissions
+
+Nothing under `/opt/homebrew` should be writable by group or other, with two exceptions. Check with `find /opt/homebrew -perm -o+w -not -type l`, which should print nothing.
+
+- **Expected mode:** `go-w` on everything, so only the owner (`admin`) can write.
+- **Group-writable folders:** `/opt/homebrew/var/log` and `/opt/homebrew/var/lib` have `g+w`. The logrotate service of `operator` writes its logs and state there.
+- **Repair:** on 2026-12-02 a machine had drifted to mode 777 on about 2,100 paths. `chmod -R go-w /opt/homebrew` restored it. Then `chmod g+w /opt/homebrew/var/log /opt/homebrew/var/lib` restored the two folders. No script in this repository sets or checks these modes.
+
 ## LaunchAgents and LaunchDaemons
 
 launchd runs every long-running part. The choice between an agent and a daemon follows from what the part needs.
