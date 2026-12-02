@@ -1,6 +1,8 @@
 # Stable privacy grants for a Python LaunchAgent (MIMOLETTE)
 
-Date: 2026-12-02. Status: plan only. Nothing is built or deployed.
+Date: 2026-12-02. Status: plan. Option B is proven for Full Disk Access and
+Automation on MIMOLETTE (see "Proof result" below). The launcher is hand
+installed there; the real implementation is not built.
 
 ## Problem
 
@@ -34,7 +36,8 @@ stop matching. Request: "apply stable-sign to python as well".
 
 ### 1. Does it work for Full Disk Access and Automation?
 
-**Unproven.**
+**Proven for option B on MIMOLETTE, 2026-12-02** (see "Proof result"). The
+text below is the state before that run.
 
 - Every TILSIT measurement used `kTCCServiceSystemPolicyNetworkVolumes`
   (`stable-signing.md:78-90`). The Full Disk Access mention in
@@ -204,11 +207,30 @@ Every step changes state. Run them yourself.
    The step 4 output must not change, and `/health` must return 200 with no
    prompt.
 
+## Proof result (2026-12-02, MIMOLETTE)
+
+The owner ran `experiments/tcc-launcher/README.md` on MIMOLETTE. Details are
+in its "Result" section.
+
+- Full Disk Access granted to the ad hoc launcher only made notes-mcp read
+  Notes (`"database":"ok"`, 687 notes) with python3.12's own entry OFF.
+  With python OFF and no launcher grant it was unreachable (control).
+- A python@3.14 the launcher had never run listed the Notes group container
+  through the launcher (`OK 11`) and failed without it (`PermissionError`).
+  No dialog.
+- Automation: the dialog named `tcc-launcher-notes-mcp`. After Allow, the
+  Apple Event ran with no dialog (699 notes).
+- The owner keeps the service running through the hand-installed launcher
+  until the real implementation lands. The grant is on the cdhash, so do
+  not rebuild or replace that binary without re-granting.
+- Still unproven: an actual `brew upgrade` of python@3.12, a reboot, and a
+  rebuild of the launcher.
+
 ## Unverified
 
-- TCC attribution to a parent launcher for Full Disk Access and Automation
-  (only network volumes were measured, on TILSIT). Proof procedure:
-  `experiments/tcc-launcher/README.md`.
+- TCC attribution across a real `brew upgrade` of python@3.12, a reboot, and
+  a launcher rebuild. Full Disk Access and Automation attribution to the
+  parent launcher is proven (above).
 - That a self-signed requirement satisfies these two services.
 - The python@3.12 layout on MIMOLETTE (python@3.14 on ASIAGO was measured).
 - Which brew upgrade job runs on MIMOLETTE.

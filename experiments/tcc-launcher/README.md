@@ -22,8 +22,8 @@ survive `brew upgrade`.
 
 ## Unproven
 
-- Full Disk Access and Automation attribution to a parent launcher. Only
-  network volumes were measured, on TILSIT. This procedure is the proof.
+- Behaviour across an actual `brew upgrade` of python@3.12, a reboot, and a
+  rebuild of the launcher. See Result below for what is proven.
 - An ad hoc signature gives a requirement of `cdhash H"..."`. The grant
   survives python upgrades but NOT a rebuild of the launcher. Never rebuild
   after granting. Signing with a keychain identity is an open decision in
@@ -38,10 +38,10 @@ bats tests/tcc-launcher.bats
 
 ## Proof procedure (owner, on MIMOLETTE, about 10 minutes)
 
-Use Terminal on the server. `<PORT>` is the notes-mcp port. The service code
-was not available to the author, so confirm the port, what `/health`
-tests, and the log wording in step 1. Do the steps in order. Stop at the
-first FAIL and run the rollback (step 8).
+Use Terminal on the server. `<PORT>` is the notes-mcp port, 18792. The
+service code was not available to the author. The owner found the port and
+the `/health` meaning when running step 1 (see Result). Do the steps in
+order. Stop at the first FAIL and run the rollback (step 8).
 
 ### 1. Back up the plist, record the baseline
 
@@ -57,15 +57,16 @@ PASS: a backup file exists, `ProgramArguments` shows the venv `python`,
 `-m`, `notes_mcp`, and there is no `Program` key. FAIL: a `Program` key
 exists (it would override `ProgramArguments`); stop and report.
 
-Find `<PORT>` in the `lsof` line or the plist, then:
+The port is 18792 (also in the `lsof` line and the plist). Then:
 
 ```bash
-curl -s -o /dev/null -w '%{http_code}\n' localhost:<PORT>/health
+curl -s localhost:18792/health
 ```
 
-PASS: `200` (it works today). Check what `/health` tests. If it only says
-"running", use the log lines about Notes instead. Write down which line
-shows the failure in step 3.
+`/health` returns JSON. The useful fields are `"database"` and `"notes"`.
+The HTTP status is not the signal: it is 503 whenever Notes.app is not
+open. PASS: `"database":"ok"`. In the steps below, read `"database"`
+instead of the status code.
 
 ### 2. Build from the PR branch and install the launcher
 
@@ -94,11 +95,11 @@ not delete) the entry for python. If none is listed, note that. Then:
 ```bash
 launchctl kickstart -k gui/$(id -u)/com.andrewrich.notes-mcp
 sleep 5
-curl -s -o /dev/null -w '%{http_code}\n' localhost:<PORT>/health
+curl -s localhost:18792/health
 tail -n 20 ~/.local/share/notes-mcp/server.log
 ```
 
-PASS (the control works): `/health` is not `200`, or the log shows a
+PASS (the control works): `"database"` is not `ok`, or the log shows a
 permission error on the Notes container. FAIL: still healthy. Then this
 observation cannot detect a missing grant and the proof is void; stop.
 
@@ -109,16 +110,17 @@ P=~/Library/LaunchAgents/com.andrewrich.notes-mcp.plist
 plutil -insert ProgramArguments.0 -string /usr/local/libexec/tcc-launcher-notes-mcp "$P"
 plutil -p "$P"
 launchctl bootout gui/$(id -u)/com.andrewrich.notes-mcp
+sleep 2
 launchctl bootstrap gui/$(id -u) "$P"
 sleep 5
-curl -s -o /dev/null -w '%{http_code}\n' localhost:<PORT>/health
+curl -s localhost:18792/health
 ps -axo pid,ppid,command | grep -E 'tcc-launcher|notes_mcp' | grep -v grep
 ```
 
 PASS needs three things. `ProgramArguments` is now
 `[launcher, python, -m, notes_mcp]`. In `ps`, the python line has a ppid
 equal to the launcher's pid. `/health` still fails (control 2: the launcher
-alone gives nothing). FAIL: `/health` is `200`, so another grant covers it
+alone gives nothing). FAIL: `"database"` is `ok`, so another grant covers it
 and the result is void. Also FAIL: `ps` shows no launcher parent.
 
 ### 5. Grant Full Disk Access to the launcher only
@@ -130,11 +132,11 @@ file picker press Cmd+Shift+G and enter `/usr/local/libexec`. Select
 ```bash
 launchctl kickstart -k gui/$(id -u)/com.andrewrich.notes-mcp
 sleep 5
-curl -s -o /dev/null -w '%{http_code}\n' localhost:<PORT>/health
+curl -s localhost:18792/health
 tail -n 20 ~/.local/share/notes-mcp/server.log
 ```
 
-PASS: `200` and no permission error, with python's entry OFF. This is the
+PASS: `"database":"ok"` with python's entry OFF. This is the
 core result: Full Disk Access attributes to the launcher. FAIL: still
 failing. The theory does not hold for Full Disk Access; run the rollback
 and report.
@@ -143,16 +145,17 @@ and report.
 
 A Homebrew upgrade gives the interpreter a new Cellar path and a new
 cdhash. This step runs a throwaway job through the launcher with an
-interpreter the launcher has never run. It is a fair stand-in because the
-only thing an upgrade changes for TCC is the child's path and cdhash. It
-touches neither the service nor its venv. Choose the interpreter:
+interpreter the launcher has never run. It assumes that the only thing an
+upgrade changes for TCC is the child's path and cdhash. This step tests that
+assumption; a real upgrade is still needed to confirm it. It touches neither
+the service nor its venv. Choose the interpreter:
 
 ```bash
 ls /opt/homebrew/opt | grep '^python@'
 ```
 
 Set `PY` to a full path that differs from the service's python. For
-example, use `/opt/homebrew/opt/python@3.13/bin/python3.13`. If there is
+example, use `/opt/homebrew/opt/python@3.14/bin/python3.14`. If there is
 none, use `/usr/bin/python3`.
 
 ```bash
@@ -186,11 +189,11 @@ cat ~/tcc-launcher-proof/probe/out.log
 cat ~/tcc-launcher-proof/probe/authreq.log
 kill $LOGPID
 launchctl bootout gui/$(id -u)/local.tcc-launcher.probe
-curl -s -o /dev/null -w '%{http_code}\n' localhost:<PORT>/health
+curl -s localhost:18792/health
 ```
 
-PASS: `out.log` shows `OK <number>`, no prompt appeared, `authreq.log` has
-no new line, and `/health` is `200`. FAIL: `PermissionError`, or a prompt
+PASS: `out.log` shows `OK <number>` and no prompt appeared. Also,
+`authreq.log` has no new line and `"database"` is still `ok`. FAIL: `PermissionError`, or a prompt
 that names python.
 
 Control for the probe: delete the launcher line from `probe.plist`, run
@@ -243,6 +246,7 @@ such as `-1743`. Automation was denied earlier, so the result is unknown.
 launchctl bootout gui/$(id -u)/local.tcc-launcher.probe 2>/dev/null
 launchctl bootout gui/$(id -u)/local.tcc-launcher.probe-ae 2>/dev/null
 launchctl bootout gui/$(id -u)/com.andrewrich.notes-mcp
+sleep 2
 cp -p "$(ls -t ~/Library/LaunchAgents/com.andrewrich.notes-mcp.plist.bak.* | head -n 1)" ~/Library/LaunchAgents/com.andrewrich.notes-mcp.plist
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.andrewrich.notes-mcp.plist
 sudo rm /usr/local/libexec/tcc-launcher-notes-mcp
@@ -251,6 +255,43 @@ plutil -p ~/Library/LaunchAgents/com.andrewrich.notes-mcp.plist
 ```
 
 Then in System Settings: switch python's Full Disk Access back ON, and
-remove the launcher's Full Disk Access entry (select it, press `-`).
-PASS: the plist shows the original `ProgramArguments` and `/health` is
-`200` again. Leave `/usr/local/libexec` in place.
+remove the launcher's Full Disk Access entry (select it, press `-`). If
+step 7 granted one, also remove the launcher's Automation entry for Notes
+(System Settings, Privacy & Security, Automation).
+PASS: the plist shows the original `ProgramArguments` and `"database"` is
+`ok` again. Leave `/usr/local/libexec` in place.
+
+## Result (2026-12-02, MIMOLETTE)
+
+The owner ran the procedure on MIMOLETTE on 2026-12-02 (PST).
+
+- notes-mcp listens on 127.0.0.1:18792. `/health` returns JSON; the useful
+  fields are `"database"` and `"notes"`. HTTP 503 appears whenever Notes.app
+  is not open, so the status code is not the signal.
+- Baseline: `"database":"ok"`, 687 notes, python3.12 Full Disk Access ON.
+- Step 2: the launcher was built ad hoc. Identifier
+  `local.tcc-launcher.notes-mcp`. cdhash
+  `4dbbfd1c5a73bab21437b132994f58739352f76b`. Installed root:wheel 755 at
+  `/usr/local/libexec/tcc-launcher-notes-mcp`.
+- Step 3 (control): python3.12 Full Disk Access OFF, restart gives
+  `"database":"unreachable: OperationalError"`.
+- Step 4: launcher inserted as `ProgramArguments.0`; the launcher is the
+  parent of python; still unreachable. `launchctl bootout` followed at once
+  by `bootstrap` failed with "Bootstrap failed: 5: Input/output error"; a
+  second bootstrap a little later worked. Steps 4 and 8 now have a
+  `sleep 2` between them.
+- Step 5: Full Disk Access granted to the launcher only gives
+  `"database":"ok"`, 687 notes, with the python entry still OFF.
+- Step 6: `/opt/homebrew/opt/python@3.14/bin/python3.14` listed the Notes
+  group container. The launcher had never run it. Through the launcher:
+  `OK 11`. Without the launcher: `PermissionError: [Errno 1] Operation not
+  permitted`. No dialog.
+- Step 7: osascript ran `tell application "Notes" to count notes` through
+  the launcher. The Automation dialog named "tcc-launcher-notes-mcp". After
+  Allow, a second run printed 699 with no dialog.
+- Step 8: rollback NOT run. Owner decision: keep the service running
+  through the launcher on MIMOLETTE (hand install) until the real
+  implementation lands. Do not rebuild or replace the installed binary
+  without re-granting, because the grant is on the cdhash.
+- Still unproven: behaviour across an actual `brew upgrade` of python@3.12,
+  a reboot, and a rebuild of the launcher.
