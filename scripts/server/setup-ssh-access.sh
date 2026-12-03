@@ -144,6 +144,56 @@ check_success() {
   fi
 }
 
+# sshd drop-in directory. The main sshd_config includes every file here.
+# The first value for a keyword wins, so file names sort by priority.
+SSHD_CONFIG_DIR="${SSHD_CONFIG_DIR:-/etc/ssh/sshd_config.d}"
+
+# Succeeds when ssh-keygen finds at least one valid key in the file.
+# A garbage, truncated or comment-only file must not unlock keys-only.
+SSH_KEYGEN_BIN="${SSH_KEYGEN_BIN:-/usr/bin/ssh-keygen}"
+has_authorized_key() {
+  local key_file="$1"
+  [[ -s "${key_file}" ]] && "${SSH_KEYGEN_BIN}" -lf "${key_file}" >/dev/null 2>&1
+}
+
+# Write a sshd drop-in with this exact content. Idempotent.
+# No reload needed: sshd re-reads its config per connection.
+
+# Usage: write_sshd_dropin <file name> <content>
+write_sshd_dropin() {
+  local name="$1" content="$2"
+  local target="${SSHD_CONFIG_DIR}/${name}" current=""
+  if [[ -f "${target}" ]]; then
+    current="$(cat "${target}")"
+  fi
+  if [[ -f "${target}" && "${current}" == "${content}" ]]; then
+    log "sshd config already present at ${target}"
+    return 0
+  fi
+  log "Writing sshd config to ${target}..."
+  if printf '%s\n' "${content}" | sudo -p "[SSH config] Enter password to write ${name}: " tee "${target}" >/dev/null; then
+    show_log "✅ sshd config written to ${target}"
+  else
+    collect_warning "Failed to write ${target}"
+    return 1
+  fi
+}
+
+# Keys-only ssh, written only after an admin authorized key is confirmed.
+# Otherwise skip loudly, so a rebuild cannot lock the admin out.
+
+# 000- sorts before 100-macos.conf, so these values win.
+# Usage: ensure_keys_only_ssh <admin authorized_keys file>
+ensure_keys_only_ssh() {
+  local key_file="$1"
+  if ! has_authorized_key "${key_file}"; then
+    collect_warning "SKIPPED keys-only ssh: no authorized key at ${key_file}. Password ssh stays on. Install a key, then re-run this script."
+    return 0
+  fi
+  write_sshd_dropin "000-keys-only.conf" "PasswordAuthentication no
+KbdInteractiveAuthentication no"
+}
+
 # SSH ACCESS CONFIGURATION
 #
 
@@ -247,6 +297,15 @@ if [[ -d "${SSH_KEY_SOURCE}" ]]; then
 else
   log "No SSH keys found at ${SSH_KEY_SOURCE} - manual key setup will be required"
 fi
+
+# Let the dev machine's ssh wrapper send OP_SERVICE_ACCOUNT_TOKEN.
+# Own file, not the macOS-owned 100-macos.conf.
+write_sshd_dropin "200-claude-env.conf" "# Written by mac-server-setup setup-ssh-access.sh
+# Accept OP_SERVICE_ACCOUNT_TOKEN sent by the dev machine's ssh wrapper.
+AcceptEnv OP_SERVICE_ACCOUNT_TOKEN" || true
+
+# Keys-only ssh, after the key copy above so a fresh rebuild is covered.
+ensure_keys_only_ssh "/Users/${ADMIN_USERNAME}/.ssh/authorized_keys" || true
 
 show_log "✅ SSH access module completed successfully"
 

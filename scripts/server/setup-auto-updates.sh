@@ -5,7 +5,7 @@
 # Configures three layers of automated updates for the Mac Mini server:
 # 1. Homebrew: Daily formula and cask upgrades via LaunchDaemon (as administrator)
 # 2. Mac App Store: Native macOS auto-update (via defaults write)
-# 3. macOS Software Update: Weekly download-only via LaunchDaemon (as root)
+# 3. macOS Software Update: native automatic install (com.apple.SoftwareUpdate keys)
 #
 # Homebrew uses a LaunchDaemon (not LaunchAgent) with UserName set to the
 # administrator account. LaunchAgents only run when the user has a GUI
@@ -401,98 +401,37 @@ setup_mas_updates() {
 }
 
 # ============================================================================
-# 5c: macOS Software Update (weekly, download-only, as root)
+# 5c: macOS Software Update (native automatic install)
 # ============================================================================
 
+# Owner decision 2026-12-02: macOS updates install automatically.
+# Auto-login brings the media server back after the restart.
+
+# These keys match the live machine. The check key is explicit intent.
+
+# Injectable for tests
+DEFAULTS_BIN="${DEFAULTS_BIN:-/usr/bin/defaults}"
+SOFTWAREUPDATE_PLIST="${SOFTWAREUPDATE_PLIST:-/Library/Preferences/com.apple.SoftwareUpdate}"
+SOFTWAREUPDATE_KEYS=(AutomaticCheckEnabled AutomaticDownload AutomaticallyInstallMacOSUpdates ConfigDataInstall CriticalUpdateInstall)
+
 setup_softwareupdate() {
-  set_section "macOS Software Update (Download-Only)"
+  set_section "macOS Software Update (Automatic Install)"
 
-  local plist_path="/Library/LaunchDaemons/com.${HOSTNAME_LOWER}.softwareupdate.plist"
-
-  log "Creating softwareupdate LaunchDaemon at ${plist_path}..."
-
-  # Create a wrapper script that downloads and notifies
-  local update_script="/usr/local/bin/${HOSTNAME_LOWER}-softwareupdate.sh"
-
-  sudo -p "[Auto-Updates] Enter password to create softwareupdate script: " \
-    tee "${update_script}" >/dev/null <<'UPDATE_EOF'
-#!/usr/bin/env bash
-# Automated macOS software update downloader (download-only, no install)
-set -euo pipefail
-
-LOG_FILE="/var/log/__HOSTNAME_LOWER__-softwareupdate.log"
-
-log() {
-  local timestamp
-  timestamp=$(date '+%Y-%m-%d %H:%M:%S')
-  printf '[%s] [softwareupdate] %s\n' "${timestamp}" "$1" | tee -a "${LOG_FILE}"
-}
-
-log "Starting weekly software update check..."
-
-# Download all available updates (do NOT install)
-output=$(softwareupdate --download --all 2>&1) || true
-log "softwareupdate output: ${output}"
-
-# Check if updates were downloaded
-if echo "${output}" | grep -q "Downloaded"; then
-  log "Updates downloaded — manual installation required"
-
-  # Notify administrator via terminal-notifier (if available and running as user)
-  # Since this is a LaunchDaemon (root), notification may not appear on GUI.
-  # The log file serves as the notification mechanism.
-  log "Check System Settings > General > Software Update to install"
-fi
-
-log "Software update check complete"
-UPDATE_EOF
-
-  # Replace placeholder with actual hostname (uses __VAR__ convention)
-  sudo sed -i '' "s|__HOSTNAME_LOWER__|${HOSTNAME_LOWER}|g" "${update_script}"
-  sudo chmod 755 "${update_script}"
-  sudo chown root:wheel "${update_script}"
-
-  # Create LaunchDaemon — runs Sundays at 04:00
-  sudo tee "${plist_path}" >/dev/null <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key>
-  <string>com.${HOSTNAME_LOWER}.softwareupdate</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>/bin/bash</string>
-    <string>${update_script}</string>
-  </array>
-  <key>StartCalendarInterval</key>
-  <dict>
-    <key>Weekday</key>
-    <integer>0</integer>
-    <key>Hour</key>
-    <integer>4</integer>
-    <key>Minute</key>
-    <integer>0</integer>
-  </dict>
-  <key>StandardOutPath</key>
-  <string>/var/log/${HOSTNAME_LOWER}-softwareupdate-stdout.log</string>
-  <key>StandardErrorPath</key>
-  <string>/var/log/${HOSTNAME_LOWER}-softwareupdate-stderr.log</string>
-</dict>
-</plist>
-EOF
-
-  sudo chown root:wheel "${plist_path}"
-  sudo chmod 644 "${plist_path}"
-
-  if ! sudo plutil -lint "${plist_path}" >/dev/null 2>&1; then
-    log_error "Invalid plist syntax in ${plist_path}"
+  local key value failed=0
+  for key in "${SOFTWAREUPDATE_KEYS[@]}"; do
+    if ! sudo -p "[Auto-Updates] Enter password to configure macOS updates: " \
+      "${DEFAULTS_BIN}" write "${SOFTWAREUPDATE_PLIST}" "${key}" -bool true; then
+      log_error "Failed to set ${key}"
+      failed=1
+      continue
+    fi
+    value=$("${DEFAULTS_BIN}" read "${SOFTWAREUPDATE_PLIST}" "${key}" 2>/dev/null || echo "unset")
+    log "${SOFTWAREUPDATE_PLIST##*/} ${key} = ${value}"
+  done
+  if [[ "${failed}" -ne 0 ]]; then
     return 1
   fi
-
-  # Load the LaunchDaemon (requires sudo)
-  sudo launchctl load "${plist_path}" 2>/dev/null || true
-  show_log "softwareupdate LaunchDaemon created and loaded (Sundays at 04:00, download-only)"
+  show_log "macOS updates install automatically (${SOFTWAREUPDATE_KEYS[*]})"
 }
 
 # ============================================================================
@@ -509,9 +448,9 @@ main() {
   echo "  1. Homebrew auto-update (daily at 04:30 via LaunchDaemon, as ${ADMIN_USER})"
   echo "     + stably-signed copies of TCC-sensitive Homebrew binaries (/usr/local/stable)"
   echo "  2. Mac App Store auto-update (macOS built-in)"
-  echo "  3. macOS Software Update (weekly download-only, Sundays at 04:00)"
+  echo "  3. macOS Software Update (automatic install, native macOS setting)"
   echo ""
-  echo "macOS Software Update downloads only — it will NOT auto-install or reboot."
+  echo "macOS updates install automatically and may restart the server. Auto-login restores the services."
   echo ""
 
   if ! confirm "Proceed with auto-update setup?" "y"; then
@@ -530,12 +469,12 @@ main() {
   show_log "Automated updates configured:"
   show_log "  Homebrew: Daily at 04:30 (LaunchDaemon, as ${ADMIN_USER})"
   show_log "  Mac App Store: macOS built-in auto-update"
-  show_log "  macOS: Weekly download-only (Sundays at 04:00)"
+  show_log "  macOS: Automatic install (com.apple.SoftwareUpdate)"
   show_log ""
   show_log "Verification:"
   show_log "  sudo launchctl list | grep brew-upgrade"
   show_log "  defaults read /Library/Preferences/com.apple.commerce AutoUpdate"
-  show_log "  sudo launchctl list | grep softwareupdate"
+  show_log "  defaults read /Library/Preferences/com.apple.SoftwareUpdate AutomaticallyInstallMacOSUpdates"
   show_log ""
 }
 

@@ -31,8 +31,6 @@ These logs are written while you run the setup scripts.
 | --- | --- | --- | --- |
 | `~admin/.local/state/<hostname>-brew-upgrade.log` | `/usr/local/bin/<hostname>-brew-upgrade.sh` (daemon `com.<hostname>.brew-upgrade`) | Daily `brew update`, formula and cask upgrades, the stable-sign run, and `brew cleanup` | None in repo |
 | `~admin/.local/state/<hostname>-brew-upgrade-stdout.log`, `<hostname>-brew-upgrade-stderr.log` | launchd, for `com.<hostname>.brew-upgrade` | stdout and stderr of the upgrade script | None in repo |
-| `/var/log/<hostname>-softwareupdate.log` | `/usr/local/bin/<hostname>-softwareupdate.sh` (daemon `com.<hostname>.softwareupdate`) | Weekly `softwareupdate --download --all` output, and a note when updates wait for a manual install | None in repo |
-| `/var/log/<hostname>-softwareupdate-stdout.log`, `<hostname>-softwareupdate-stderr.log` | launchd, for `com.<hostname>.softwareupdate` | stdout and stderr of the update script | None in repo |
 
 ## Operator account
 
