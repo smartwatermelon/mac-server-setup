@@ -1,6 +1,7 @@
 # Stable privacy grants for a Python LaunchAgent (MIMOLETTE)
 
-Date: 2026-12-02. Status: plan, decisions made 2026-12-02. Option B is
+Date: 2026-12-02. Status: plan, decisions made 2026-12-02 and
+2026-12-04. Option B is
 proven for Full Disk Access and Automation on MIMOLETTE (see "Proof
 result"). The launcher is hand installed there, ad hoc signed. The real
 implementation is not built.
@@ -161,6 +162,41 @@ TILSIT's `STABLE_TARGETS` stays as it is.
    A lost grant must still be loud and obvious, never only a log line or a
    dialog. One email per failure, not repeated.
 
+### Owner decisions, 2026-12-04
+
+These answer the eight open questions of 2026-12-02. They record the
+owner's choices. Where one forces a further choice, it is under
+"Still open" below.
+
+1. **Master identity: keep TILSIT's existing one.** The owner: "keep the
+   same signing if there's no reason to switch." The plan's condition
+   stands: task 3 must show that the key exports from TILSIT without
+   trouble. If it does not, the question comes back to the owner.
+2. **Key reach: non-extractable on every Mac.** Import with `-x` and only
+   `-T /usr/bin/codesign` on every Mac. Only 1Password holds an exportable
+   copy. Consequence for TILSIT (a task, not a new decision): its current
+   copy is extractable and has a wide ACL. After the export to 1Password,
+   TILSIT needs a re-import in the new form (task 4), after the keychain
+   backup and verify. The re-import should not change the certificate
+   hash, because it is the same certificate. This is inferred; the plan
+   has not verified it. Task 4 checks the hash before and after.
+3. **Launcher target: compiled in.** The one allowed program path is
+   compiled into each launcher.
+4. **mac-dev-server-setup takes the code by a pinned-commit download**
+   with a SHA-256 check.
+5. **Email from MIMOLETTE: this repo's `msmtp-setup.sh` and
+   `alert-lib.sh`.** ralph-burndown is retired. The owner: "ralph has been
+   gone for months. if there's any remaining config, there shouldn't be."
+   The "reuse ralph-burndown" option is dropped. See "Follow-up" below.
+6. **Broken mail path: send an ntfy push.** When the alert email cannot
+   be sent, send an ntfy push. The owner: "can we send an ntfy? those have
+   been very reliable." This replaces the weekly "still alive" email. It
+   does not reverse decision 4 of 2026-12-02: email stays the normal
+   channel, and ntfy is only the fallback when the email send fails.
+7. **Keep the "RESOLVED" email.**
+8. **The installer warns** when the certificate has fewer than 365 days
+   left.
+
 Out of scope here: "fewer keychains per machine" is a separate long-term
 goal. "Move secrets out of keychains" was rejected.
 
@@ -234,11 +270,14 @@ goal. "Move secrets out of keychains" was rejected.
 
 ### In this repo
 
-- `app-setup/templates/tcc-launcher.c`: promoted unchanged from
-  `experiments/tcc-launcher/tcc-launcher.c`. Its tests move with it from
-  `tests/tcc-launcher.bats`.
+- `app-setup/templates/tcc-launcher.c`: promoted from
+  `experiments/tcc-launcher/tcc-launcher.c`, with one change for decision
+  3: it runs only the one program path compiled into it. Its tests move
+  with it from `tests/tcc-launcher.bats`, and gain a case that a different
+  program is refused.
 - `app-setup/tcc-launcher-setup.sh <name> <identifier>`: one installer for
-  any Mac. It does these steps:
+  any Mac. How it receives the program path is under "Still open". It does
+  these steps:
   1. Check that the identity with the configured SHA-1 is present. Fail
      loudly if not.
   2. Build with `/usr/bin/cc` in a temp directory. The proof built on
@@ -250,9 +289,11 @@ goal. "Move secrets out of keychains" was rejected.
      `/usr/local/libexec/tcc-launcher-<name>`. That is the proven path. A
      root-owned file is a stronger boundary than stable-sign's admin-owned
      mirror.
-  6. Store the source SHA-256 next to it. Rebuild only when the source
-     changes, or with `--force`.
+  6. Store the source SHA-256 next to it. Rebuild only when the source or
+     the compiled-in path changes, or with `--force`.
   7. Print `codesign -d -r-` so the owner can compare it with the last run.
+  8. Read the certificate's expiry. Warn when fewer than 365 days remain
+     (decision 8).
 - The installer does not change any plist and does not grant anything.
 
 ### Identifier
@@ -271,7 +312,8 @@ cheap to change before the first signed grant.
   repo.
 - Verified: its setup package comes from `prep-airdrop.sh`, which copies
   only its own `app-setup/*.sh` (`prep-airdrop.sh:703-709`).
-- The options are in "Open questions" below.
+- Decision 4 (2026-12-04): a pinned-commit download with a SHA-256
+  check, as in its `prep-airdrop.sh`.
 
 ## Design: the grant-loss alert
 
@@ -321,13 +363,21 @@ These replace the earlier "Implementation steps". The old path
    and fail if it is missing. Never create one in that mode. Tests in
    `tests/stable-sign.bats`.
 2. **Fix the ACL mismatch** between `stable-sign.sh:217` and
-   `stable-signing.md:145-146`, after open question 2 is answered.
-3. **Make the master identity** (open question 1). Store the `.p12` and
-   its password in 1Password. Record its SHA-1 in each repo's config.
-   Owner task, with a written runbook.
+   `stable-signing.md:145-146`, per decision 2: `-x` and only `-T
+   /usr/bin/codesign`. Check that stable-sign still signs with a key
+   imported that way.
+3. **Export the master identity from TILSIT** (decision 1). Show that the
+   key exports without trouble; if it does not, stop and take it back to
+   the owner. Store the `.p12` and its password in 1Password. Record its
+   SHA-1 in each repo's config. Owner task, with a written runbook.
 4. **Import procedure** in `docs/components/stable-signing.md`: back up the
-   keychain, verify the backup, import, then check with `security
-   find-identity -p codesigning System.keychain`.
+   keychain, verify the backup, import with `-x` and `-T
+   /usr/bin/codesign` (decision 2), then check with `security
+   find-identity -p codesigning System.keychain`. This also covers
+   TILSIT's re-import, after the export in task 3: record the
+   certificate SHA-1 before and after, and confirm that the stable
+   binaries still verify. The hash should not change (inferred, not yet
+   verified).
 5. **Promote the launcher**: move `tcc-launcher.c` and its tests into
    `app-setup/templates/` and `tests/`. Remove `experiments/tcc-launcher/`
    after task 8.
@@ -340,77 +390,42 @@ These replace the earlier "Implementation steps". The old path
    installer with `--force` and restart the job. The requirement must not
    change, and no prompt may appear. This proves the self-signed
    requirement for both services.
-8. **Wire mac-dev-server-setup** per open question 4, in that repo.
+8. **Wire mac-dev-server-setup** per decision 4, in that repo: a
+   pinned-commit download of the files with a SHA-256 check.
 9. **Docs**: a section "Interpreters (Python)" in
    `docs/components/stable-signing.md`, with an anchor for the alert link.
    Add the new files to the Stable Signing list in `CLAUDE.md`.
-10. **Email on MIMOLETTE** per open question 5, then the health-check
-    LaunchAgent. Test with a forced bad state and confirm one email arrives.
+10. **Email on MIMOLETTE** with this repo's `msmtp-setup.sh` and
+    `alert-lib.sh` (decision 5). Add the ntfy push for a failed email send
+    (decision 6); settle where its topic and secret come from first (see
+    "Still open"). Then the health-check LaunchAgent. Test with a forced
+    bad state and confirm one email arrives. Test with a forced mail
+    failure and confirm one ntfy push arrives.
 11. **Later, owner, attended:** a real `brew upgrade` of python@3.12 and a
     reboot. Confirm `"database":"ok"` and no prompt each time.
 
-## Open questions for the owner
+## Open questions
 
-1. **Which identity becomes the master?**
-   - TILSIT's existing one. No re-grant on TILSIT. Risk: its key was made
-     by a script and kept with an extractable key and a wide ACL. Its
-     export is untested.
-   - A new one. A clean key that never sat in a keychain as extractable.
-     Risk: one attended prompt per stable binary on TILSIT, where missed
-     prompts stalled services for hours.
-   - Recommendation: TILSIT's, if task 3 shows the export works without
-     trouble. A new key only if you want to be rid of the wide ACL.
-2. **How far may a leaked key reach?** With one identity, a leaked key lets
-   code on any of your Macs satisfy every grant made to that identity.
-   The path check still applies, so the code must also sit at a granted
-   path.
-   - Today's TILSIT import lets any local user sign with the key (verified,
-     `stable-signing.md:161-165`). It also lists `/usr/bin/security` in the
-     ACL. Whether a non-admin can export the key that way is not tested.
-   - Option: import with `-x` (non-extractable) and only `-T
-     /usr/bin/codesign` on every Mac. Then only 1Password holds an
-     exportable copy. Risk: none known; untested.
-   - Option: keep the current ACL. Risk: any account on any Mac may be
-     able to copy the key that works on all of them.
-   - Recommendation: `-x` and codesign only, on every Mac.
-3. **The launcher runs any program it is given.** The proof's probe
-   LaunchAgent used it to give python@3.14 and osascript Full Disk Access
-   and Automation. Anyone who can write a LaunchAgent for your user gets
-   the launcher's grants.
-   - Option: compile the allowed program path into each launcher. Risk: a
-     venv rebuild or a new path needs a rebuild and a check.
-   - Option: keep it general. Risk: as above; same as any granted shell.
-   - Recommendation: compile in the target (the venv `python` path). The
-     venv path is stable across Python upgrades.
-4. **How does mac-dev-server-setup take the code?**
-   - Its `prep-airdrop.sh` downloads the files from a pinned commit of
-     this public repo and checks SHA-256. Risk: a manual bump to update.
-   - Git submodule. Risk: submodule pitfalls already met in other repos.
-   - Copy the files in, with a CI check against a pinned upstream commit.
-     Risk: copies drift; drifted copies are a known pattern here.
-   - Recommendation: pinned download with a checksum.
-5. **How is email sent from MIMOLETTE?**
-   - Reuse ralph-burndown's msmtp setup. Risk: not read; it may store the
-     password in a keychain a LaunchAgent cannot unlock.
-   - Run this repo's `msmtp-setup.sh` and `alert-lib.sh` there. Risk: a
-     second Gmail App Password, or a shared one, to manage.
-   - An HTTP email API with curl. Risk: a new account and a new secret.
-   - Mail.app through osascript. Risk: needs a GUI session and its own
-     Automation grant, which is the very thing that can break.
-   - Recommendation: this repo's `msmtp-setup.sh` and `alert-lib.sh`,
-     after checking ralph-burndown's config does not already serve.
-6. **Is a broken mail path loud enough?** If msmtp fails, the alert is only
-   an `ERROR` log line.
-   - Option: also show a macOS notification on a failed send. Risk: only
-     seen at the screen.
-   - Option: a weekly "still alive" email. Risk: one more routine email.
-   - Recommendation: the weekly email; its absence is the signal.
-7. **Does the "RESOLVED" email count against "once per failure"?** Today
-   `alert_transition` sends it. Recommendation: keep it, since it closes the
-   loop.
-8. **Who checks expiry?** TILSIT's certificate expires about 2036-09.
-   Nothing warns before that. Recommendation: the installer warns when
-   fewer than 365 days remain.
+All eight questions of 2026-12-02 are answered. See "Owner decisions,
+2026-12-04" under "Decisions".
+
+### Still open
+
+These follow from the decisions. The owner has not made them.
+
+- **How the installer gets the program path** (decision 3). It could be an
+  argument, or a config value. The path is compiled into the launcher
+  either way.
+- **Where the ntfy topic and secret come from on MIMOLETTE** (decision 6).
+  No ntfy code exists in this repo, and no documented ntfy pattern exists
+  here. Task 10 settles it. Nothing is invented here.
+
+### Follow-up (not part of these tasks)
+
+- Find and list any leftover ralph-burndown config, for example the
+  msmtp comment in mac-dev-server-setup `config/formulae.txt:56-58`. The
+  owner approves the list before anything is removed. Nothing is removed
+  by this plan.
 
 ## Verification procedure
 
