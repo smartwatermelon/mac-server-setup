@@ -80,10 +80,9 @@ IDENTIFIER_PREFIX="${IDENTIFIER_PREFIX:-local.__HOSTNAME_LOWER__.stable}"
 KEYCHAIN="${KEYCHAIN:-/Library/Keychains/System.keychain}"
 CERT_DAYS="${CERT_DAYS:-3650}"
 
-# Pin: the certificate SHA-1 (40 hex). If set, find the identity by it;
-# a missing one is a hard error, never created.
-SIGNING_IDENTITY_SHA1="${SIGNING_IDENTITY_SHA1:-}"
-SIGNING_IDENTITY_SHA1="${SIGNING_IDENTITY_SHA1,,}"
+# Pin by certificate SHA-1: a missing identity is an error, never created.
+# tr, not ${var,,}: launchd may use /bin/bash 3.2.
+SIGNING_IDENTITY_SHA1="$(printf '%s' "${SIGNING_IDENTITY_SHA1:-}" | tr '[:upper:]' '[:lower:]')"
 
 # formula:bin[,bin...] - bin names under <formula>/bin/ that get re-signed.
 # Everything in bin/ and libexec/ is mirrored; only these are re-signed.
