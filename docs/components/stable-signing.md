@@ -143,13 +143,15 @@ openssl req -x509 -newkey rsa:2048 -days 3650 ... -config cs.cnf  # EKU codeSign
 openssl pkcs12 -export ... -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES \
   -macalg sha1
 sudo security import id.p12 -k /Library/Keychains/System.keychain \
-  -T /usr/bin/codesign
+  -x -T /usr/bin/codesign
 ```
 
 Notes learned the hard way:
 
 - OpenSSL 3's default PKCS#12 encryption is unreadable by `security import`
   ("MAC verification failed"). The legacy algorithms above work.
+- `-x` imports the key non-extractable: it cannot be exported from that
+  keychain again. 1Password holds the only exportable copy.
 - `-T /usr/bin/codesign` is what lets codesign use the key without a GUI
   prompt from a LaunchDaemon. No `add-trusted-cert` or partition-list change
   is needed. `security find-identity -v` hides the identity as untrusted;

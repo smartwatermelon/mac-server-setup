@@ -61,14 +61,16 @@
 # every daily brew upgrade. Runs as the administrator; needs sudo only to
 # create the signing identity and the stable root the first time.
 #
-# SECURITY NOTE: the identity is a stable label, not a trust boundary. Its
-# private key is imported with an ACL that lets /usr/bin/codesign use it for
-# any local user, so every account on the machine can produce a binary that
-# satisfies the requirement. The only thing that keeps an attacker from
-# inheriting a grant is that TCC also keys on the path and the mirror is
-# writable by the administrator only. That is the same boundary Homebrew's
-# own binaries already have.
-#
+# SECURITY NOTE: the identity is a stable label, not a trust boundary.
+
+# Its key is imported non-extractable (-x). Only /usr/bin/codesign may use it.
+
+# Any local user can sign a binary that satisfies the requirement.
+
+# TCC also keys on the path, and only the administrator writes the mirror.
+
+# That stops an attacker inheriting a grant. Homebrew has the same boundary.
+
 # Documentation: docs/components/stable-signing.md
 
 set -euo pipefail
@@ -235,12 +237,16 @@ EOF
     -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 \
     >/dev/null 2>&1 || die "openssl failed to build the PKCS#12 bundle"
 
-  # -T grants codesign use of the private key without a GUI prompt, which
-  # is what makes unattended re-signing from a LaunchDaemon possible. No
-  # trust setting is required: codesign signs with an untrusted self-signed
-  # identity, and TCC matches on the certificate hash, not on trust.
+  # -x: the key cannot be exported from this keychain.
+
+  # -T /usr/bin/codesign: only codesign may use it, with no GUI prompt.
+
+  # That makes unattended re-signing from a LaunchDaemon possible.
+
+  # No trust setting is needed: TCC matches the certificate hash.
+
   sudo -n security import "${work}/id.p12" -k "${KEYCHAIN}" -P "${p12_pass}" \
-    -T /usr/bin/codesign -T /usr/bin/security >/dev/null \
+    -x -T /usr/bin/codesign >/dev/null \
     || die "security import failed (sudo -n: needs a NOPASSWD rule, or run 'sudo -v' first)"
 
   identity_present || die "identity not visible after import"
