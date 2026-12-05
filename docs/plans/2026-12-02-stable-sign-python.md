@@ -366,6 +366,9 @@ These replace the earlier "Implementation steps". The old path
    `stable-signing.md:145-146`, per decision 2: `-x` and only `-T
    /usr/bin/codesign`. Check that stable-sign still signs with a key
    imported that way.
+   Code part done (`-x`, only `-T /usr/bin/codesign`; tests assert it).
+   NOT done: signing with a key imported that way; deferred to the attended
+   session (tasks 3/4), because agents never change a keychain.
 3. **Export the master identity from TILSIT** (decision 1). Show that the
    key exports without trouble; if it does not, stop and take it back to
    the owner. Store the `.p12` and its password in 1Password. Record its
