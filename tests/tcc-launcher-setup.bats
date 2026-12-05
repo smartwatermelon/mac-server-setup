@@ -90,6 +90,7 @@ EOF
   cat >"${MOCK_BIN}/install" <<'EOF'
 #!/bin/bash
 echo "install $*" >>"${CALLS}"
+[ -n "${INSTALL_FAIL_SRC:-}" ] && [ "$(basename "${@: -2:1}")" = "${INSTALL_FAIL_SRC}" ] && exit 1
 dir=false; mode=""; args=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -371,6 +372,21 @@ calls() { grep -E "$1" "${CALLS}" || true; }
   [ "${status}" -eq 1 ]
   [[ "${output}" == *"could not install ${DEST}"* ]]
   [ ! -e "${DEST}.stamp" ]
+}
+
+@test "a failed stamp install leaves a stamp that forces the next rebuild" {
+  "${SCRIPT}" demo "${IDENT}" /bin/echo >/dev/null 2>&1
+  # The /bin/cat binary lands, then its stamp fails to install.
+  INSTALL_FAIL_SRC=stamp run "${SCRIPT}" demo "${IDENT}" /bin/cat
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"could not install ${DEST}.stamp"* ]]
+  grep -aq '/bin/cat' "${DEST}"
+  [ "$(cat "${DEST}.stamp")" = "incomplete" ]
+  # The old inputs must not read as current for the /bin/cat binary.
+  : >"${CALLS}"
+  run "${SCRIPT}" demo "${IDENT}" /bin/echo
+  [ "${status}" -eq 0 ]
+  [ -n "$(calls '^cc .*-DTCC_LAUNCHER_PROGRAM="/bin/echo" ')" ]
 }
 
 @test "the default destination is /usr/local/libexec/tcc-launcher-NAME (recorded only)" {

@@ -154,6 +154,12 @@ build_sign_install() {
     "${SUDO_BIN}" "${INSTALL_BIN}" -d -o root -g wheel -m 755 "${INSTALL_DIR}" \
       || die "could not create ${INSTALL_DIR}"
   fi
+  # Spoil the old stamp first: if a later step fails, the next run rebuilds.
+  if [[ -e "${STAMP}" ]]; then
+    printf 'incomplete\n' >"${WORK_DIR}/stamp.incomplete"
+    "${SUDO_BIN}" "${INSTALL_BIN}" -o root -g wheel -m 644 "${WORK_DIR}/stamp.incomplete" "${STAMP}" \
+      || die "could not reset ${STAMP}"
+  fi
   "${SUDO_BIN}" "${INSTALL_BIN}" -o root -g wheel -m 755 "${bin}" "${DEST}" \
     || die "could not install ${DEST}"
   "${SUDO_BIN}" "${INSTALL_BIN}" -o root -g wheel -m 644 "${WORK_DIR}/stamp" "${STAMP}" \
