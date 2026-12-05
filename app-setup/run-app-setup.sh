@@ -223,8 +223,10 @@ get_setup_scripts() {
       local script_name
       script_name="$(basename "${script_path}")"
 
-      # Exclude the wrapper script itself
-      if [[ "${script_name}" != "run-app-setup.sh" ]]; then
+      # Exclude the wrapper itself, and tcc-launcher-setup.sh: it needs
+      # per-launcher arguments and is run by hand.
+      if [[ "${script_name}" != "run-app-setup.sh" ]] \
+        && [[ "${script_name}" != "tcc-launcher-setup.sh" ]]; then
         scripts+=("${script_name}")
       fi
     done
