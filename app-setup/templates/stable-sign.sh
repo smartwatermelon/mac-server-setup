@@ -61,16 +61,9 @@
 # every daily brew upgrade. Runs as the administrator; needs sudo only to
 # create the signing identity and the stable root the first time.
 #
-# SECURITY NOTE: the identity is a stable label, not a trust boundary.
-
-# Its key is imported non-extractable (-x). Only /usr/bin/codesign may use it.
-
-# Any local user can sign a binary that satisfies the requirement.
-
-# TCC also keys on the path, and only the administrator writes the mirror.
-
-# That stops an attacker inheriting a grant. Homebrew has the same boundary.
-
+# SECURITY NOTE: the identity is a label, not a trust boundary.
+# The key is non-extractable. See docs/components/stable-signing.md
+#
 # Documentation: docs/components/stable-signing.md
 
 set -euo pipefail
@@ -237,14 +230,7 @@ EOF
     -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 \
     >/dev/null 2>&1 || die "openssl failed to build the PKCS#12 bundle"
 
-  # -x: the key cannot be exported from this keychain.
-
-  # -T /usr/bin/codesign: only codesign may use it, with no GUI prompt.
-
-  # That makes unattended re-signing from a LaunchDaemon possible.
-
-  # No trust setting is needed: TCC matches the certificate hash.
-
+  # -x: key cannot be exported. -T: only codesign may use it, with no GUI prompt (unattended re-signing).
   sudo -n security import "${work}/id.p12" -k "${KEYCHAIN}" -P "${p12_pass}" \
     -x -T /usr/bin/codesign >/dev/null \
     || die "security import failed (sudo -n: needs a NOPASSWD rule, or run 'sudo -v' first)"
