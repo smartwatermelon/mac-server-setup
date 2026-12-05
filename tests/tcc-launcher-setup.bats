@@ -384,11 +384,29 @@ EOF2
   [ -n "$(calls "^sudo ${MOCK_BIN}/install -o root -g wheel -m 755 .*/tcc-launcher-demo /usr/local/libexec/tcc-launcher-demo$")" ]
 }
 
+# Command position: line start, after ; & | ( { ! or $(, or after then,
+# else, do, if, while, until, && or ||.
+bare_calls() {
+  local pre='(^|[;&|({!]|\$\(|\b(then|else|do|if|while|until))'
+  grep -nE "${pre}[[:space:]]*(sudo|install|rm|mv|security|codesign|launchctl|cc)[[:space:]]" "$1"
+}
+
 @test "the script calls no destructive command except through its *_BIN" {
-  # Command position: line start, or after ; & | ( or $(.
-  run grep -nE '(^|[;&|(]|\$\()[[:space:]]*(sudo|install|rm|mv|security|codesign|launchctl|cc)[[:space:]]' \
-    "${SCRIPT}"
-  [ "${status}" -ne 0 ]
+  run bare_calls "${SCRIPT}"
+  [ "${status}" -eq 1 ]
+}
+
+@test "the bare-call check flags planted calls (known-bad check)" {
+  local bad="${TEST_TMPDIR}/bad.sh" line
+  for line in 'rm -rf d' 'x; mv a b' 'if sudo true; then :; fi' 'true && security list' \
+    'then codesign -s - f' 'else launchctl list' '! cc x.c' "y=\$(install -d z)" '{ rm a; }'; do
+    printf '%s\n' "${line}" >"${bad}"
+    run bare_calls "${bad}"
+    [ "${status}" -eq 0 ]
+  done
+  printf '%s\n' "\"\${RM_BIN}\" -rf x" '# rm in a comment is text' >"${bad}"
+  run bare_calls "${bad}"
+  [ "${status}" -eq 1 ]
 }
 
 @test "the tripwire catches a bare call (known-bad check)" {
