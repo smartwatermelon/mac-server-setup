@@ -80,6 +80,10 @@ IDENTIFIER_PREFIX="${IDENTIFIER_PREFIX:-local.__HOSTNAME_LOWER__.stable}"
 KEYCHAIN="${KEYCHAIN:-/Library/Keychains/System.keychain}"
 CERT_DAYS="${CERT_DAYS:-3650}"
 
+# Pin by certificate SHA-1: a missing identity is an error, never created.
+# tr, not ${var,,}: launchd may use /bin/bash 3.2.
+SIGNING_IDENTITY_SHA1="$(printf '%s' "${SIGNING_IDENTITY_SHA1:-}" | tr '[:upper:]' '[:lower:]')"
+
 # formula:bin[,bin...] - bin names under <formula>/bin/ that get re-signed.
 # Everything in bin/ and libexec/ is mirrored; only these are re-signed.
 # Names are split on commas and whitespace, so no spaces or glob characters.
@@ -156,6 +160,10 @@ identity_list() {
 identity_present() {
   local list
   list=$(identity_list)
+  if [[ -n "${SIGNING_IDENTITY_SHA1}" ]]; then
+    awk -v h="${SIGNING_IDENTITY_SHA1}" 'tolower($2) == h {f = 1} END {exit !f}' <<<"${list}"
+    return
+  fi
   grep -q "\"${SIGNING_IDENTITY}\"" <<<"${list}"
 }
 
@@ -163,13 +171,31 @@ identity_present() {
 # list rather than find-certificate: a stray certificate with the same label
 # but no key would otherwise be picked up, and codesign never signs with it.
 cert_sha1() {
+  if [[ -n "${SIGNING_IDENTITY_SHA1}" ]]; then
+    identity_present && printf '%s\n' "${SIGNING_IDENTITY_SHA1}"
+    return
+  fi
   local list
   list=$(identity_list)
   awk -v name="\"${SIGNING_IDENTITY}\"" 'index($0, name) {print tolower($2); exit}' <<<"${list}"
 }
 
+identity_desc() {
+  if [[ -n "${SIGNING_IDENTITY_SHA1}" ]]; then
+    printf 'pinned identity %s' "${SIGNING_IDENTITY_SHA1}"
+  else
+    printf '"%s"' "${SIGNING_IDENTITY}"
+  fi
+}
+
 ensure_identity() {
   local sha1
+  # Pinned mode only checks. The identity comes from the owner's import.
+  if [[ -n "${SIGNING_IDENTITY_SHA1}" ]]; then
+    identity_present || die "signing $(identity_desc) not found in ${KEYCHAIN}; pinned mode never creates one"
+    log "signing $(identity_desc) present"
+    return 0
+  fi
   if identity_present; then
     sha1=$(cert_sha1 || true)
     log "signing identity present: \"${SIGNING_IDENTITY}\" (${sha1})"
@@ -375,13 +401,17 @@ main() {
     command -v "${tool}" >/dev/null 2>&1 || die "required tool not found: ${tool}"
   done
 
+  if [[ -n "${SIGNING_IDENTITY_SHA1}" && ! "${SIGNING_IDENTITY_SHA1}" =~ ^[0-9a-f]{40}$ ]]; then
+    die "SIGNING_IDENTITY_SHA1 must be 40 hex characters, got '${SIGNING_IDENTITY_SHA1}'"
+  fi
+
   if [[ "${MODE}" == "identity" ]]; then
     ensure_identity
     return 0
   fi
 
   if [[ "${MODE}" == "check" ]]; then
-    identity_present || die "signing identity \"${SIGNING_IDENTITY}\" not found in ${KEYCHAIN}"
+    identity_present || die "signing identity $(identity_desc) not found in ${KEYCHAIN}"
     CERT_SHA1="$(cert_sha1)"
     local rc=0 entry
     for entry in "${STABLE_TARGETS[@]}"; do
@@ -392,7 +422,7 @@ main() {
 
   ensure_identity
   CERT_SHA1="$(cert_sha1)"
-  [[ -n "${CERT_SHA1}" ]] || die "could not read certificate hash for \"${SIGNING_IDENTITY}\""
+  [[ -n "${CERT_SHA1}" ]] || die "could not read certificate hash for $(identity_desc)"
 
   if [[ ! -d "${STABLE_ROOT}" ]]; then
     # Owned by the administrator so daily runs need no sudo; 755 so the

@@ -41,8 +41,10 @@ setup() {
   # Mock state: identity exists when this file exists.
   IDENTITY_FILE="${TEST_TMPDIR}/identity.present"
   CODESIGN_LOG="${TEST_TMPDIR}/codesign.calls"
+  SECURITY_LOG="${TEST_TMPDIR}/security.calls"
   : >"${CODESIGN_LOG}"
-  export IDENTITY_FILE CODESIGN_LOG
+  : >"${SECURITY_LOG}"
+  export IDENTITY_FILE CODESIGN_LOG SECURITY_LOG
 
   make_fake_formula "6.1.1"
   write_mocks
@@ -87,6 +89,7 @@ MOCK_EOF
   # import creates it.
   cat >"${MOCK_BIN_DIR}/security" <<MOCK_EOF
 #!/usr/bin/env bash
+echo "\$*" >>"\${SECURITY_LOG}"
 case "\$1" in
   find-identity)
     if [[ -f "\${IDENTITY_FILE}" ]]; then
@@ -486,4 +489,73 @@ make_fake_bash() {
   [ "$("${STABLE_ROOT}/bash/bin/bash" || true)" == "bash 5.3.21" ]
   [ "$(grep '^#SIG:' "${STABLE_ROOT}/bash/bin/bash" | sed 's/^#SIG://' || true)" \
     == "local.testhost.stable.bash|${CERT_SHA1}" ]
+}
+
+# ---------------------------------------------------------------------------
+# Pinned identity (SIGNING_IDENTITY_SHA1)
+# ---------------------------------------------------------------------------
+
+@test "pinned: a present identity is used by its hash and nothing is created" {
+  touch "${IDENTITY_FILE}"
+  SIGNING_IDENTITY_SHA1="${CERT_SHA1^^}" run "${SCRIPT}"
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"pinned identity ${CERT_SHA1} present"* ]]
+  [ "$(sig_of podman-remote || true)" == "local.testhost.stable.podman-remote|${CERT_SHA1}" ]
+  run grep -E "^-f -s ${CERT_SHA1} " "${CODESIGN_LOG}"
+  [ "${status}" -eq 0 ]
+  run grep '^import' "${SECURITY_LOG}"
+  [ "${status}" -ne 0 ]
+}
+
+@test "pinned: a missing identity is a hard error and is never created" {
+  SIGNING_IDENTITY_SHA1="${CERT_SHA1}" run "${SCRIPT}"
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"pinned identity ${CERT_SHA1} not found"*"never creates one"* ]]
+  [ ! -f "${IDENTITY_FILE}" ]
+  run grep '^import' "${SECURITY_LOG}"
+  [ "${status}" -ne 0 ]
+  [ ! -e "${STABLE_ROOT}" ]
+  run grep -c '^-f' "${CODESIGN_LOG}"
+  [ "${output}" -eq 0 ]
+}
+
+@test "pinned: an identity with the right label but another hash is not used" {
+  touch "${IDENTITY_FILE}"
+  local other="0123456789abcdef0123456789abcdef01234567"
+  SIGNING_IDENTITY_SHA1="${other}" run "${SCRIPT}"
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"pinned identity ${other} not found"* ]]
+  run grep '^import' "${SECURITY_LOG}"
+  [ "${status}" -ne 0 ]
+  run grep -c '^-f' "${CODESIGN_LOG}"
+  [ "${output}" -eq 0 ]
+}
+
+@test "pinned: --ensure-identity only checks; it fails and creates nothing" {
+  SIGNING_IDENTITY_SHA1="${CERT_SHA1}" run "${SCRIPT}" --ensure-identity
+  [ "${status}" -eq 1 ]
+  [ ! -f "${IDENTITY_FILE}" ]
+  run grep '^import' "${SECURITY_LOG}"
+  [ "${status}" -ne 0 ]
+}
+
+@test "pinned: --check finds the identity by hash" {
+  touch "${IDENTITY_FILE}"
+  SIGNING_IDENTITY_SHA1="${CERT_SHA1}" "${SCRIPT}" >/dev/null
+  SIGNING_IDENTITY_SHA1="${CERT_SHA1}" run "${SCRIPT}" --check
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"certificate root = H\"${CERT_SHA1}\""* ]]
+
+  rm -f "${IDENTITY_FILE}"
+  SIGNING_IDENTITY_SHA1="${CERT_SHA1}" run "${SCRIPT}" --check
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"pinned identity ${CERT_SHA1} not found"* ]]
+}
+
+@test "pinned: a malformed hash is rejected before any keychain call" {
+  SIGNING_IDENTITY_SHA1="not-a-hash" run "${SCRIPT}"
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"must be 40 hex characters"* ]]
+  [ ! -s "${SECURITY_LOG}" ]
+  [ ! -s "${CODESIGN_LOG}" ]
 }
