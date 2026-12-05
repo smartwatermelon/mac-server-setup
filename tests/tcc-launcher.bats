@@ -13,6 +13,8 @@ REPO_DIR="$(cd "$(dirname "${BATS_TEST_FILENAME}")/.." && pwd)"
 SRC="${REPO_DIR}/app-setup/templates/tcc-launcher.c"
 
 setup() {
+  # Cleared first: a skip must not leave an inherited value for teardown.
+  TEST_TMPDIR=""
   command -v cc >/dev/null || skip "no C compiler"
   LAUNCHER_PID=""
   TEST_TMPDIR=$(mktemp -d)

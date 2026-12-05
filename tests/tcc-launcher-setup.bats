@@ -11,6 +11,7 @@ SCRIPT="${REPO_DIR}/app-setup/tcc-launcher-setup.sh"
 SHA1="c04dd12c1a8c4c99a0eab5618f56d7ea4c0d821b"
 OTHER_SHA1="0123456789abcdef0123456789abcdef01234567"
 IDENT="local.testhost.tcc-launcher.demo"
+REQ="identifier \"${IDENT}\" and certificate root = H\"${SHA1}\""
 
 # Throwaway self-signed certificates for the expiry check. The keys stay
 # in the file temp dir and are never printed.
@@ -23,6 +24,8 @@ setup_file() {
 }
 
 setup() {
+  # Cleared first: a skip must not leave an inherited value for teardown.
+  TEST_TMPDIR=""
   [[ -x /usr/bin/cc ]] || skip "no /usr/bin/cc"
   TEST_TMPDIR="$(mktemp -d)"
   export TEST_TMPDIR
@@ -224,4 +227,173 @@ calls() { grep -E "$1" "${CALLS}" || true; }
   [ "${status}" -eq 1 ]
   [[ "${output}" == *"not found"* ]]
   [ -z "$(calls '^(cc|codesign|sudo) ')" ]
+}
+
+# ---------------------------------------------------------------------------
+# Build, sign, install (steps 2 to 8)
+# ---------------------------------------------------------------------------
+
+@test "first run builds with the program compiled in, signs, verifies and installs" {
+  run "${SCRIPT}" demo "${IDENT}" /bin/echo
+  [ "${status}" -eq 0 ]
+  # Step 2: the program path goes in as a C string.
+  [ -n "$(calls '^cc .*-DTCC_LAUNCHER_PROGRAM="/bin/echo" ')" ]
+  # Step 3: signed by hash with the identifier, in the configured keychain.
+  [ -n "$(calls "^codesign -f -s ${SHA1} --identifier ${IDENT} --keychain ${KEYCHAIN} ${TMPDIR}/tcc-launcher\.")" ]
+  # Step 4: verified against the exact requirement.
+  [ -n "$(calls "^codesign -v -R=identifier \"${IDENT}\" and certificate root = H\"${SHA1}\" ${TMPDIR}/")" ]
+  # Step 5: root:wheel 755 at the fixed path, through sudo.
+  [ -n "$(calls "^sudo ${MOCK_BIN}/install -o root -g wheel -m 755 ${TMPDIR}/tcc-launcher\..*/tcc-launcher-demo ${DEST}$")" ]
+  [ -x "${DEST}" ]
+  grep -aq '/bin/echo' "${DEST}"
+  [ "$(grep -a '^#SIG:' "${DEST}" || true)" = "#SIG:${IDENT}|${SHA1}" ]
+  # Step 6: the stamp holds the source hash and the program.
+  local src_sha
+  src_sha="$(shasum -a 256 "${REPO_DIR}/app-setup/templates/tcc-launcher.c" | awk '{print $1}')"
+  [ "$(cat "${DEST}.stamp")" = "$(printf 'source_sha256=%s\nprogram=/bin/echo' "${src_sha}")" ]
+  [ -n "$(calls "^sudo ${MOCK_BIN}/install -o root -g wheel -m 644 .*/stamp ${DEST}.stamp$")" ]
+  # Step 7: the requirement is printed.
+  [[ "${output}" == *"designated => ${REQ}"* ]]
+  # Step 8: a 10-year certificate gives no warning.
+  [[ "${output}" == *"certificate ${SHA1} expires "* ]]
+  [[ "${output}" != *"WARNING"* ]]
+  # The work dir is removed through RM_BIN, and only it.
+  [ "$(calls '^rm ' | wc -l | tr -d ' ')" -eq 1 ]
+  [ -n "$(calls "^rm -rf -- ${TMPDIR}/tcc-launcher\.[A-Za-z0-9]+$")" ]
+}
+
+@test "an install directory that does not exist is made as root:wheel 755" {
+  run "${SCRIPT}" demo "${IDENT}" /bin/echo
+  [ "${status}" -eq 0 ]
+  [ -n "$(calls "^sudo ${MOCK_BIN}/install -d -o root -g wheel -m 755 ${TCC_LAUNCHER_INSTALL_DIR}$")" ]
+}
+
+@test "a second run with nothing changed does not rebuild, but still reports" {
+  "${SCRIPT}" demo "${IDENT}" /bin/echo >/dev/null 2>&1
+  : >"${CALLS}"
+  run "${SCRIPT}" demo "${IDENT}" /bin/echo
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"is current; nothing to build"* ]]
+  [ -z "$(calls '^(cc|sudo|rm) |^codesign -f')" ]
+  [[ "${output}" == *"designated => ${REQ}"* ]]
+  [[ "${output}" == *"expires"* ]]
+}
+
+@test "--force rebuilds an up-to-date launcher" {
+  "${SCRIPT}" demo "${IDENT}" /bin/echo >/dev/null 2>&1
+  : >"${CALLS}"
+  run "${SCRIPT}" --force demo "${IDENT}" /bin/echo
+  [ "${status}" -eq 0 ]
+  [ -n "$(calls '^cc ')" ]
+  [ -n "$(calls "^sudo .* ${DEST}$")" ]
+}
+
+@test "a changed source rebuilds" {
+  local src="${TEST_TMPDIR}/tcc-launcher.c"
+  cp "${REPO_DIR}/app-setup/templates/tcc-launcher.c" "${src}"
+  TCC_LAUNCHER_SRC="${src}" "${SCRIPT}" demo "${IDENT}" /bin/echo >/dev/null 2>&1
+  printf '/* changed */\n' >>"${src}"
+  : >"${CALLS}"
+  TCC_LAUNCHER_SRC="${src}" run "${SCRIPT}" demo "${IDENT}" /bin/echo
+  [ "${status}" -eq 0 ]
+  [ -n "$(calls '^cc ')" ]
+}
+
+@test "a changed program rebuilds with the new path compiled in" {
+  "${SCRIPT}" demo "${IDENT}" /bin/echo >/dev/null 2>&1
+  : >"${CALLS}"
+  run "${SCRIPT}" demo "${IDENT}" /bin/cat
+  [ "${status}" -eq 0 ]
+  [ -n "$(calls '^cc .*-DTCC_LAUNCHER_PROGRAM="/bin/cat" ')" ]
+  grep -q '^program=/bin/cat$' "${DEST}.stamp"
+}
+
+@test "a changed identifier rebuilds, because the old binary fails the new requirement" {
+  "${SCRIPT}" demo "${IDENT}" /bin/echo >/dev/null 2>&1
+  : >"${CALLS}"
+  run "${SCRIPT}" demo local.other.id /bin/echo
+  [ "${status}" -eq 0 ]
+  [ -n "$(calls '^codesign -f -s .* --identifier local\.other\.id ')" ]
+}
+
+@test "an installed binary whose signature no longer matches is rebuilt" {
+  "${SCRIPT}" demo "${IDENT}" /bin/echo >/dev/null 2>&1
+  echo "#SIG:a.out|deadbeef" >>"${DEST}"
+  : >"${CALLS}"
+  run "${SCRIPT}" demo "${IDENT}" /bin/echo
+  [ "${status}" -eq 0 ]
+  [ -n "$(calls '^cc ')" ]
+}
+
+@test "step 8: fewer than 365 days left gives a warning, and the run still succeeds" {
+  CERT_PEM="${BATS_FILE_TMPDIR}/cert-30.pem" run "${SCRIPT}" demo "${IDENT}" /bin/echo
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"WARNING: certificate ${SHA1} expires "*"fewer than 365 days left"* ]]
+}
+
+@test "step 8: the expiry is read from the certificate with the pinned hash" {
+  # The mock lists a 30-day certificate with another hash first.
+  run "${SCRIPT}" demo "${IDENT}" /bin/echo
+  [ "${status}" -eq 0 ]
+  [[ "${output}" != *"WARNING"* ]]
+  [ -n "$(calls "^security find-certificate -a -Z -p ${KEYCHAIN}$")" ]
+}
+
+@test "step 8: an unreadable certificate gives a warning, not silence" {
+  NO_CERT=1 run "${SCRIPT}" demo "${IDENT}" /bin/echo
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"WARNING: could not read certificate ${SHA1}"* ]]
+}
+
+# ---------------------------------------------------------------------------
+# Failures
+# ---------------------------------------------------------------------------
+
+@test "a codesign failure stops before install and removes the work dir" {
+  SIGN_FAIL=1 run "${SCRIPT}" demo "${IDENT}" /bin/echo
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"codesign failed"* ]]
+  [ -z "$(calls '^sudo ')" ]
+  [ ! -e "${DEST}" ]
+  [ -n "$(calls "^rm -rf -- ${TMPDIR}/tcc-launcher\.")" ]
+}
+
+@test "a signature that does not meet the requirement stops before install" {
+  MOCK_SIG_SHA1="${OTHER_SHA1}" run "${SCRIPT}" demo "${IDENT}" /bin/echo
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"does not meet: ${REQ}"* ]]
+  [ -z "$(calls '^sudo ')" ]
+}
+
+@test "a sudo failure is fatal and leaves no stamp" {
+  mkdir -p "${TCC_LAUNCHER_INSTALL_DIR}"
+  SUDO_FAIL=1 run "${SCRIPT}" demo "${IDENT}" /bin/echo
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"could not install ${DEST}"* ]]
+  [ ! -e "${DEST}.stamp" ]
+}
+
+@test "the default destination is /usr/local/libexec/tcc-launcher-NAME (recorded only)" {
+  unset TCC_LAUNCHER_INSTALL_DIR
+  # Record-only sudo: it runs nothing, so nothing outside the test dir changes.
+  cat >"${MOCK_BIN}/sudo" <<'EOF2'
+#!/bin/sh
+echo "sudo $*" >>"${CALLS}"
+EOF2
+  run "${SCRIPT}" --force demo "${IDENT}" /bin/echo
+  [ -n "$(calls "^sudo ${MOCK_BIN}/install -o root -g wheel -m 755 .*/tcc-launcher-demo /usr/local/libexec/tcc-launcher-demo$")" ]
+}
+
+@test "the script calls no destructive command except through its *_BIN" {
+  # Command position: line start, or after ; & | ( or $(.
+  run grep -nE '(^|[;&|(]|\$\()[[:space:]]*(sudo|install|rm|mv|security|codesign|launchctl|cc)[[:space:]]' \
+    "${SCRIPT}"
+  [ "${status}" -ne 0 ]
+}
+
+@test "the tripwire catches a bare call (known-bad check)" {
+  run security find-identity
+  [ "${status}" -eq 99 ]
+  [ -s "${TRIP_LOG}" ]
+  : >"${TRIP_LOG}"
 }
