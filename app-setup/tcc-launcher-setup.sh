@@ -98,7 +98,8 @@ PROGRAM="${ARGS[2]}"
 # PROGRAM in a C string literal, so each gets a strict allowlist.
 [[ "${NAME}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || bad_usage "bad NAME: '${NAME}'"
 [[ "${IDENTIFIER}" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || bad_usage "bad IDENTIFIER: '${IDENTIFIER}'"
-[[ "${PROGRAM}" =~ ^/[A-Za-z0-9\ ._+@/-]+$ ]] \
+program_re='^/[A-Za-z0-9 ._+@/-]+$'
+[[ "${PROGRAM}" =~ ${program_re} ]] \
   || bad_usage "bad PROGRAM: '${PROGRAM}' (absolute; letters, digits, space, . _ + @ / -)"
 [[ -f "${PROGRAM}" && -x "${PROGRAM}" ]] || die "PROGRAM is not an executable file: ${PROGRAM}"
 
