@@ -151,7 +151,9 @@ Notes learned the hard way:
 - OpenSSL 3's default PKCS#12 encryption is unreadable by `security import`
   ("MAC verification failed"). The legacy algorithms above work.
 - `-x` imports the key non-extractable: it cannot be exported from that
-  keychain again. 1Password holds the only exportable copy.
+  keychain again. 1Password holds an exportable copy only of an imported
+  master identity. An identity created on first run has no exportable copy
+  anywhere: losing it means a new identity and one TCC re-prompt per binary.
 - `-T /usr/bin/codesign` is what lets codesign use the key without a GUI
   prompt from a LaunchDaemon. No `add-trusted-cert` or partition-list change
   is needed. `security find-identity -v` hides the identity as untrusted;

@@ -205,6 +205,7 @@ sig_of() {
   [[ "${output}" == *" -x "* ]]
   [[ "${output}" == *"-T /usr/bin/codesign"* ]]
   [[ "${output}" != *"-T /usr/bin/security"* ]]
+  [[ "${output}" != *" -A"* ]]
   [ "$(grep -o -- '-T ' <<<"${output}" | wc -l)" -eq 1 ]
 }
 

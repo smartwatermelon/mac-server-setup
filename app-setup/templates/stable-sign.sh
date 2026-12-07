@@ -62,7 +62,8 @@
 # create the signing identity and the stable root the first time.
 #
 # SECURITY NOTE: the identity is a label, not a trust boundary.
-# The key is non-extractable. See docs/components/stable-signing.md
+# -x stops export, not use: any account's codesign can sign; only the admin-only path guards the grant.
+# See docs/components/stable-signing.md
 #
 # Documentation: docs/components/stable-signing.md
 
