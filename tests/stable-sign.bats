@@ -197,6 +197,18 @@ sig_of() {
   [ "$(cat "${STABLE_ROOT}/podman/.source-version" || true)" == "../Cellar/podman/6.1.1" ]
 }
 
+@test "identity import is non-extractable and trusts only codesign" {
+  run "${SCRIPT}"
+  [ "${status}" -eq 0 ]
+  run grep '^import' "${SECURITY_LOG}"
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *" -x "* ]]
+  [[ "${output}" == *"-T /usr/bin/codesign"* ]]
+  [[ "${output}" != *"-T /usr/bin/security"* ]]
+  [[ "${output}" != *" -A"* ]]
+  [ "$(grep -o -- '-T ' <<<"${output}" | wc -l)" -eq 1 ]
+}
+
 @test "the stable copy is a real file, not a link back into the Cellar" {
   # A symlink would resolve to the versioned Cellar path and TCC would key
   # the grant on that - the exact thing this script exists to avoid.
