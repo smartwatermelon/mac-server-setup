@@ -13,5 +13,5 @@ MarkupSafe==3.0.4
 pathspec==1.1.1
 Pygments==2.21.0
 pymdown-extensions==14.0
-PyYAML==6.0.4
+PyYAML==6.0.5
 tomli==2.5.0
