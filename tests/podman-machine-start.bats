@@ -73,19 +73,19 @@ write_pgrep_mock() {
 # ---------------------------------------------------------------------------
 # The wrapper resets PATH to "${HOMEBREW_PREFIX}/bin:...:/usr/bin:/bin", and
 # the tests point HOMEBREW_PREFIX at the sandbox so the podman mock is found
-# first. timeout(1) is coreutils, which lives in the real Homebrew prefix and
+# first. gtimeout is coreutils, which lives in the real Homebrew prefix and
 # is therefore off that PATH — so link it in. The wrapper now requires it and
 # exits at startup without it (#168), which would fail every test here for a
 # reason that has nothing to do with what is under test.
 # ---------------------------------------------------------------------------
 link_timeout() {
   local real_timeout
-  real_timeout="$(command -v timeout || true)"
+  real_timeout="$(command -v gtimeout || true)"
   if [[ -z "${real_timeout}" ]]; then
-    echo "timeout(1) not found — install coreutils (brew install coreutils)" >&2
+    echo "gtimeout not found — install coreutils (brew install coreutils)" >&2
     return 1
   fi
-  ln -sf "${real_timeout}" "${MOCK_BIN_DIR}/timeout"
+  ln -sf "${real_timeout}" "${MOCK_BIN_DIR}/gtimeout"
 }
 
 # ---------------------------------------------------------------------------
@@ -251,7 +251,7 @@ call_count() {
 run_wrapper_briefly() {
   # Run under `timeout` with a short SUPERVISE_INTERVAL so the loop executes
   # a couple of iterations before being killed.
-  SUPERVISE_INTERVAL=1 timeout 5 "${WRAPPER_SCRIPT}"
+  SUPERVISE_INTERVAL=1 gtimeout 5 "${WRAPPER_SCRIPT}"
 }
 
 # ---------------------------------------------------------------------------
@@ -286,22 +286,50 @@ run_wrapper_briefly() {
   [[ "${output}" == "export PATH=\"${STABLE_PODMAN_BIN}:${STABLE_COREUTILS_BIN}:${HOMEBREW_PREFIX}/bin:"* ]]
 }
 
-@test "wrapper PATH: a timeout in the stable coreutils mirror is the one that wraps podman" {
+@test "wrapper PATH: the gtimeout in the stable coreutils mirror is the one that wraps podman" {
   set_mock_state "stopped" "true" "true"
 
-  # macOS holds the outermost non-Apple binary (timeout) responsible for the
+  # macOS holds the outermost non-Apple binary (gtimeout) responsible for the
   # VM's network-volume access, so the stable copy must be the one executed.
   mkdir -p "${STABLE_COREUTILS_BIN}"
-  cat >"${STABLE_COREUTILS_BIN}/timeout" <<MOCK_EOF
+  cat >"${STABLE_COREUTILS_BIN}/gtimeout" <<MOCK_EOF
 #!/usr/bin/env bash
 echo "STABLE-TIMEOUT \$*" >>"\${CALLS_FILE}"
-exec "${MOCK_BIN_DIR}/timeout" "\$@"
+exec "${MOCK_BIN_DIR}/gtimeout" "\$@"
 MOCK_EOF
-  chmod +x "${STABLE_COREUTILS_BIN}/timeout"
+  chmod +x "${STABLE_COREUTILS_BIN}/gtimeout"
 
   run run_wrapper_briefly
 
   [ "$(call_count "STABLE-TIMEOUT --kill-after=10 180 podman machine start transmission-vm" || true)" -eq 1 ]
+}
+
+@test "supervisor never calls the unprefixed timeout, which Homebrew can drop" {
+  # coreutils 9.13 dropped bin/timeout on 2026-12-24 and stopped the server.
+  set_mock_state "stopped" "true" "true"
+  mkdir -p "${STABLE_COREUTILS_BIN}"
+  printf '#!/usr/bin/env bash\necho BARE-TIMEOUT >>"%s"\nexit 127\n' "${CALLS_FILE}" \
+    >"${STABLE_COREUTILS_BIN}/timeout"
+  chmod +x "${STABLE_COREUTILS_BIN}/timeout"
+
+  run run_wrapper_briefly
+
+  [ "$(call_count "BARE-TIMEOUT" || true)" -eq 0 ]
+  [ "$(call_count "machine start transmission-vm" || true)" -eq 1 ]
+}
+
+@test "ensure_machine leaves the VM alone when podman cannot be executed" {
+  set_mock_state "running" "true" "true"
+  # setup links gtimeout to the real binary: unlink it, do not write through it.
+  rm -f "${MOCK_BIN_DIR}/gtimeout"
+  printf '#!/usr/bin/env bash\nexit 127\n' >"${MOCK_BIN_DIR}/gtimeout"
+  chmod +x "${MOCK_BIN_DIR}/gtimeout"
+  printf '#!/usr/bin/env bash\necho PGREP >>"%s"\nexit 1\n' "${CALLS_FILE}" >"${MOCK_BIN_DIR}/pgrep"
+
+  run run_wrapper_briefly
+
+  [[ "${output}" == *"cannot execute gtimeout or podman (exit 127)"* ]]
+  [ "$(call_count "PGREP" || true)" -eq 0 ]
 }
 
 @test "wrapper PATH: a podman in the stable mirror is the one the supervisor runs" {
@@ -485,7 +513,7 @@ MOCK_EOF
   # 3s budget against a mock that sleeps for an hour. Before the fix this
   # blocked inside ensure_container and the loop never iterated again.
   PODMAN_MACHINE_TIMEOUT=2 PODMAN_CMD_TIMEOUT=2 SUPERVISE_INTERVAL=1 \
-    run timeout 12 "${WRAPPER_SCRIPT}"
+    run gtimeout 12 "${WRAPPER_SCRIPT}"
 
   # Killed by the outer timeout means the wrapper was still looping, not stuck.
   [ "${status}" -eq 124 ]
@@ -501,7 +529,7 @@ MOCK_EOF
   write_hanging_podman_mock "run"
 
   PODMAN_MACHINE_TIMEOUT=2 PODMAN_CMD_TIMEOUT=2 SUPERVISE_INTERVAL=1 \
-    run timeout 8 "${WRAPPER_SCRIPT}"
+    run gtimeout 8 "${WRAPPER_SCRIPT}"
 
   # An operator reading the log has to be able to tell a hang from a failure —
   # that distinction is what took 27 hours to spot the first time.
@@ -520,7 +548,7 @@ MOCK_EOF
   # a 15s run leave room for several iterations. Before the fix the first
   # inspect never returned and there was no second iteration at all.
   PODMAN_MACHINE_TIMEOUT=1 PODMAN_CMD_TIMEOUT=1 SUPERVISE_INTERVAL=1 \
-    run timeout 15 "${WRAPPER_SCRIPT}"
+    run gtimeout 15 "${WRAPPER_SCRIPT}"
 
   [ "${status}" -eq 124 ]
   local inspect_calls
@@ -566,16 +594,19 @@ MOCK_EOF
   [[ "${output}" == *"if ensure_machine; then"* ]]
 }
 
-@test "the loop refuses to start without timeout(1) rather than running unbounded" {
+@test "the loop refuses to start without gtimeout rather than running unbounded" {
   # A supervision loop that cannot bound its subprocesses cannot recover from a
   # hang, which is the whole failure mode of #168. Exiting loudly beats running
   # in a state that only looks supervised.
-  rm -f "${MOCK_BIN_DIR}/timeout"
+  # realpath: the outer bound is the host binary, never the mock link removed below.
+  local outer_bound
+  outer_bound="$(realpath "$(command -v gtimeout)")"
+  rm -f "${MOCK_BIN_DIR}/gtimeout"
 
-  run timeout 10 "${WRAPPER_SCRIPT}"
+  run "${outer_bound}" 10 "${WRAPPER_SCRIPT}"
 
   [ "${status}" -eq 1 ]
-  [[ "${output}" == *"FATAL: timeout(1) not found"* ]]
+  [[ "${output}" == *"FATAL: gtimeout not found"* ]]
   [[ "${output}" == *"brew install coreutils"* ]]
 
   # And it must bail before touching podman at all.
