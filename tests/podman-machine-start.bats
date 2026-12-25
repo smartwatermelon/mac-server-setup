@@ -89,7 +89,7 @@ link_timeout() {
 }
 
 # ---------------------------------------------------------------------------
-# The wrapper's wait_for_nfs() checks `/sbin/mount | grep -q " on <mount> "`
+# The wrapper's wait_for_nfs() greps /sbin/mount for " on <mount> "
 # before entering the supervision loop. A plain mkdir'd tempdir is never a
 # real mount, so shim `mount` to report NFS_MOUNT_POINT as mounted --
 # exercising wait_for_nfs()'s real grep logic without requiring an actual
@@ -330,6 +330,23 @@ MOCK_EOF
 
   [[ "${output}" == *"cannot execute gtimeout or podman (exit 127)"* ]]
   [ "$(call_count "PGREP" || true)" -eq 0 ]
+}
+
+@test "wait_for_nfs finds the mount when the mount list is longer than a pipe buffer" {
+  # 2026-12-24: 90 Time Machine mounts made `mount | grep -q` fail under pipefail.
+  cat >"${MOCK_BIN_DIR}/mount" <<MOCK_EOF
+#!/usr/bin/env bash
+echo "nfs-server:/export/path on ${NFS_MOUNT_POINT} (nfs)"
+for i in {1..2000}; do
+  echo "snapshot-\${i}@/dev/disk9s2 on /Volumes/.timemachine/\${i}.backup (apfs, local, read-only)"
+done
+MOCK_EOF
+  set_mock_state "running" "true" "true"
+
+  run run_wrapper_briefly
+
+  [[ "${output}" == *"NFS mount ready"* ]]
+  [[ "${output}" != *"waiting for NFS mount"* ]]
 }
 
 @test "wrapper PATH: a podman in the stable mirror is the one the supervisor runs" {
