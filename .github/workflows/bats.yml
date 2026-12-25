@@ -25,7 +25,7 @@ jobs:
           persist-credentials: false
 
       # bash: tests and #!/usr/bin/env bash scripts need bash 4+ (mapfile, ${x^^}); the runner's bash is 3.2.
-      # coreutils: timeout(1) for podman-machine-start.bats.
+      # coreutils: gtimeout for podman-machine-start.bats.
       # logrotate: logrotate-globs.bats. shellcheck: brew-upgrade.bats.
       # yq, xmlstarlet: transmission-filebot config and Plex XML parsing.
       - name: Install test dependencies

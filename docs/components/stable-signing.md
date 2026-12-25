@@ -126,9 +126,23 @@ in PATH. For Podman that is the `export PATH=` line of
 FileBot it is the `export PATH=` line of `transmission-trigger-watcher.sh`,
 which lists `/usr/local/stable/bash/bin`, so every `#!/usr/bin/env bash`
 child of the watcher runs the signed bash.
-Both `timeout` and `podman` are executed through Homebrew's own symlinks
-(`timeout -> gtimeout`, `podman -> podman-remote`), so the kernel runs the
-signed file and TCC keys on its path.
+`podman` is executed through Homebrew's own symlink (`podman ->
+podman-remote`), so the kernel runs the signed file and TCC keys on its path.
+`gtimeout` is called by its own name.
+
+**Call the signed file's name, not a convenience symlink.** Homebrew's
+coreutils links an unprefixed name only when macOS has no command of that
+name. macOS now ships `/usr/bin/timeout`, and coreutils 9.13 dropped
+`bin/timeout`. On 2026-12-24 the 04:30 upgrade mirrored that change under the
+running supervisor, which called `timeout`:
+
+1. Every podman call failed with "No such file or directory". No privacy
+   prompt was involved, and `--check` reported OK because `gtimeout` was fine.
+2. The supervisor read the failure as "machine not running" and killed the
+   healthy VM. It now leaves the VM alone when gtimeout or podman cannot be
+   executed (exit 126 or 127).
+3. After the evening reboot, `timeout` resolved to Apple's copy. That made
+   `podman-remote` the first non-Apple binary, so macOS prompted for it.
 
 **Never signed**: vfkit (carries the `com.apple.security.virtualization`
 entitlement, which `codesign -f` without `--entitlements` would strip) and

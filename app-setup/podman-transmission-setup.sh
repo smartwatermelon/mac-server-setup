@@ -703,10 +703,8 @@ set -uo pipefail
 # gtimeout (the process macOS holds responsible for everything below it) and
 # podman-remote, whose macOS privacy (TCC) grants for the NFS mount survive
 # brew upgrades. The Homebrew copies re-prompt after every upgrade and the
-# prompt blocks this loop. Bare 'timeout' and 'podman' below are safe only
-# because Homebrew ships them as symlinks (timeout -> gtimeout,
-# podman -> podman-remote): the kernel executes the signed file and TCC keys
-# on that resolved path. stable-sign.sh --check shows where each link points.
+# prompt blocks this loop.
+# Call gtimeout, never timeout: coreutils 9.13 dropped that link (2026-12-24).
 # The coreutils dir adds no unprefixed name that ${HOMEBREW_PREFIX}/bin does
 # not already put ahead of the system tools. Details:
 # docs/components/stable-signing.md
@@ -771,7 +769,7 @@ PODMAN_MACHINE_TIMEOUT=\${PODMAN_MACHINE_TIMEOUT:-180}
 # timeout(1) exits 124 when it had to kill the command.
 TIMEOUT_RC=124
 
-# timeout(1) comes from coreutils, which config/formulae.txt installs, and it
+# gtimeout comes from coreutils, which config/formulae.txt installs, and it
 # is required rather than optional. Two considered fallbacks were rejected:
 #
 #   - Running unbounded when it is missing reintroduces exactly the hang this
@@ -783,8 +781,8 @@ TIMEOUT_RC=124
 #
 # So: fail loudly at startup instead of supervising with a supervision loop
 # that cannot actually recover.
-if ! command -v timeout >/dev/null 2>&1; then
-    log_ts "FATAL: timeout(1) not found on PATH."
+if ! command -v gtimeout >/dev/null 2>&1; then
+    log_ts "FATAL: gtimeout not found on PATH."
     log_ts "It is required to bound podman calls; without it a hung podman"
     log_ts "command freezes this supervision loop indefinitely (issue #168)."
     log_ts "Install it with: brew install coreutils"
@@ -804,7 +802,7 @@ podman_t() {
     local rc=0
     # --kill-after: if podman ignores SIGTERM, SIGKILL follows. Without it a
     # podman that traps TERM keeps the pipe open and the loop stays stuck.
-    timeout --kill-after=10 "\${limit}" podman "\$@" || rc=\$?
+    gtimeout --kill-after=10 "\${limit}" podman "\$@" || rc=\$?
     if [[ \${rc} -eq \${TIMEOUT_RC} ]]; then
         log_ts "TIMEOUT: 'podman \${what}' exceeded \${limit}s and was killed"
     fi
@@ -859,8 +857,14 @@ wait_for_nfs() {
 }
 
 ensure_machine() {
-    local state
-    state=\$(podman_t "\${PODMAN_CMD_TIMEOUT}" machine inspect transmission-vm --format '{{.State}}' 2>/dev/null || echo unknown)
+    local state rc=0
+    state=\$(podman_t "\${PODMAN_CMD_TIMEOUT}" machine inspect transmission-vm --format '{{.State}}' 2>/dev/null) || rc=\$?
+    # 126/127: could not execute, so the state is unknown. Do not reap a healthy VM.
+    if [[ \${rc} -eq 126 || \${rc} -eq 127 ]]; then
+        log_ts "cannot execute gtimeout or podman (exit \${rc}) — leaving the machine alone"
+        return 1
+    fi
+    [[ \${rc} -eq 0 ]] || state=unknown
     if [[ "\${state}" != "running" ]]; then
         log_ts "machine state=\${state}, starting transmission-vm"
         # A machine that is not running may still have orphaned helpers holding
@@ -1412,9 +1416,10 @@ if sudo -iu "${OPERATOR_USERNAME}" osacompile -o "${MAGNET_APP}" "${APPSRC}"; th
 }'
   # Guard -array-add with an existence check to preserve idempotency — re-running
   # without this check would accumulate duplicate entries in LSHandlers.
-  if sudo -iu "${OPERATOR_USERNAME}" defaults read \
+  ls_handlers=$(sudo -iu "${OPERATOR_USERNAME}" defaults read \
     com.apple.LaunchServices/com.apple.launchservices.secure \
-    LSHandlers 2>/dev/null | grep -q "${MAGNET_BUNDLE_ID}"; then
+    LSHandlers 2>/dev/null || true)
+  if grep -q "${MAGNET_BUNDLE_ID}" <<<"${ls_handlers}"; then
     log "Magnet link handler already registered — skipping"
   else
     sudo -iu "${OPERATOR_USERNAME}" defaults write \
