@@ -844,7 +844,8 @@ wait_for_nfs() {
     local mount_point="${NFS_MOUNT_POINT}"
     local max_wait=120
     local elapsed=0
-    while ! /sbin/mount | grep -q " on \${mount_point} "; do
+    # Not a pipe: grep -q exits early, and pipefail then reports a long list as no match.
+    while ! grep -q " on \${mount_point} " <<<"\$(/sbin/mount)"; do
         log_ts "waiting for NFS mount at \${mount_point} (\${elapsed}/\${max_wait}s)..."
         sleep 5
         elapsed=\$((elapsed + 5))
