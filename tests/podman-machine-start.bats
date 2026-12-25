@@ -251,7 +251,7 @@ call_count() {
 run_wrapper_briefly() {
   # Run under `timeout` with a short SUPERVISE_INTERVAL so the loop executes
   # a couple of iterations before being killed.
-  SUPERVISE_INTERVAL=1 timeout 5 "${WRAPPER_SCRIPT}"
+  SUPERVISE_INTERVAL=1 gtimeout 5 "${WRAPPER_SCRIPT}"
 }
 
 # ---------------------------------------------------------------------------
@@ -513,7 +513,7 @@ MOCK_EOF
   # 3s budget against a mock that sleeps for an hour. Before the fix this
   # blocked inside ensure_container and the loop never iterated again.
   PODMAN_MACHINE_TIMEOUT=2 PODMAN_CMD_TIMEOUT=2 SUPERVISE_INTERVAL=1 \
-    run timeout 12 "${WRAPPER_SCRIPT}"
+    run gtimeout 12 "${WRAPPER_SCRIPT}"
 
   # Killed by the outer timeout means the wrapper was still looping, not stuck.
   [ "${status}" -eq 124 ]
@@ -529,7 +529,7 @@ MOCK_EOF
   write_hanging_podman_mock "run"
 
   PODMAN_MACHINE_TIMEOUT=2 PODMAN_CMD_TIMEOUT=2 SUPERVISE_INTERVAL=1 \
-    run timeout 8 "${WRAPPER_SCRIPT}"
+    run gtimeout 8 "${WRAPPER_SCRIPT}"
 
   # An operator reading the log has to be able to tell a hang from a failure —
   # that distinction is what took 27 hours to spot the first time.
@@ -548,7 +548,7 @@ MOCK_EOF
   # a 15s run leave room for several iterations. Before the fix the first
   # inspect never returned and there was no second iteration at all.
   PODMAN_MACHINE_TIMEOUT=1 PODMAN_CMD_TIMEOUT=1 SUPERVISE_INTERVAL=1 \
-    run timeout 15 "${WRAPPER_SCRIPT}"
+    run gtimeout 15 "${WRAPPER_SCRIPT}"
 
   [ "${status}" -eq 124 ]
   local inspect_calls
@@ -598,9 +598,12 @@ MOCK_EOF
   # A supervision loop that cannot bound its subprocesses cannot recover from a
   # hang, which is the whole failure mode of #168. Exiting loudly beats running
   # in a state that only looks supervised.
+  # realpath: the outer bound is the host binary, never the mock link removed below.
+  local outer_bound
+  outer_bound="$(realpath "$(command -v gtimeout)")"
   rm -f "${MOCK_BIN_DIR}/gtimeout"
 
-  run timeout 10 "${WRAPPER_SCRIPT}"
+  run "${outer_bound}" 10 "${WRAPPER_SCRIPT}"
 
   [ "${status}" -eq 1 ]
   [[ "${output}" == *"FATAL: gtimeout not found"* ]]
