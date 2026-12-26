@@ -30,7 +30,7 @@ their own TCC client. macOS attributes the access to the *responsible
 process*, and the rule observed on YOUR_SERVER is: **the first non-Apple binary
 below the LaunchAgent's `/bin/bash`**. Everything under it inherits.
 
-For the podman supervisor that chain is `timeout` (coreutils `gtimeout`)
+For the podman supervisor that chain is `gtimeout` (from coreutils)
 -> `podman-remote` -> `vfkit`. Before the bounded-timeout change (2026-08-25)
 the responsible binary was `podman-remote`, which is why the TCC database
 holds one row per podman version. With only podman mirrored, the first
@@ -143,6 +143,10 @@ running supervisor, which called `timeout`:
    executed (exit 126 or 127).
 3. After the evening reboot, `timeout` resolved to Apple's copy. That made
    `podman-remote` the first non-Apple binary, so macOS prompted for it.
+
+On 2026-12-25 a cold start of the VM with the fixed supervisor (`bootout`,
+`podman machine stop`, `bootstrap`) opened no prompt, and the container could
+read the NAS. A full reboot was not part of that test.
 
 **Never signed**: vfkit (carries the `com.apple.security.virtualization`
 entitlement, which `codesign -f` without `--entitlements` would strip) and
