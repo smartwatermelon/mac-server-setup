@@ -521,7 +521,7 @@ running 27 hours later. Nothing was listening on port 9091 the entire time.
 
 Two changes close that hole:
 
-- **`podman_t` wraps every podman invocation in `timeout(1)`.** Command
+- **`podman_t` wraps every podman invocation in `gtimeout`.** Command
   timeouts default to 60s, machine operations to 180s; override with
   `PODMAN_CMD_TIMEOUT` / `PODMAN_MACHINE_TIMEOUT`. A timeout is logged as
   `TIMEOUT: 'podman run -d' exceeded 180s and was killed` — deliberately
@@ -529,9 +529,11 @@ Two changes close that hole:
   from a failure is what made the outage take 27 hours to spot. The caller
   treats a timeout like any other failure and retries next cycle.
 
-  `timeout(1)` is required, not optional. It comes from `coreutils`, which
-  `config/formulae.txt` installs. If it is missing the loop exits at startup
-  with instructions rather than running unsupervised. A `perl -e 'alarm'`
+  `gtimeout` is required, not optional. It comes from `coreutils`, which
+  `config/formulae.txt` installs. Never call it as `timeout`: coreutils 9.13
+  dropped that name and stopped the supervisor on 2026-12-24. See
+  [Stable signing](stable-signing.md#the-fix). If it is missing the loop exits
+  at startup with instructions rather than running unsupervised. A `perl -e 'alarm'`
   fallback was tried and rejected: SIGALRM kills perl but leaves the command's
   children running, so they hold the command-substitution pipe open and
   `state=$(podman_t ... machine inspect)` blocks forever regardless.
@@ -547,11 +549,24 @@ Two changes close that hole:
 **Podman version drift is the underlying trigger.** A `brew upgrade` replaces
 the CLI without restarting the running VM or its helpers. The timeout and reap
 changes make the resulting mismatch recoverable rather than fatal; they do not
-prevent the drift itself. After upgrading podman, cycle the machine:
+prevent the drift itself. After upgrading podman, cycle the machine with the
+`bootout`, `podman machine stop` and `bootstrap` steps in
+[Troubleshooting](../troubleshooting/transmission-vpn.md#transmission-reports-permission-denied-or-data-is-empty-in-the-container).
+`launchctl kickstart` alone is not enough: it restarts the supervisor, and the
+VM can keep running (it did on both restarts on 2026-12-24).
 
-```bash
-launchctl kickstart -k "gui/$(id -u)/com.<hostname>.podman-transmission-vm"
-```
+**A failure to run podman is not a stopped VM.** If `gtimeout` or `podman`
+cannot be executed (exit 126 or 127), `ensure_machine` logs `cannot execute
+gtimeout or podman`, leaves the VM alone and fails the cycle. On
+2026-12-24 the older code read that failure as "not running" and killed a
+healthy VM.
+
+**Do not pipe `mount` into `grep -q` in the supervisor.** It runs with
+`pipefail`. `grep -q` exits at the first match, and if `mount` still has
+output to write it dies of SIGPIPE, so the pipeline reports failure although
+the share is mounted. Many mounted Time Machine volumes make the list long
+enough. On 2026-12-24 this kept the supervisor in `wait_for_nfs` with the NAS
+mounted. `wait_for_nfs` now reads the whole list before it searches it.
 
 ## Common Gotchas
 

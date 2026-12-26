@@ -13,7 +13,7 @@ The supervisor logs to `~/.local/state/<hostname>-podman-vm-stdout.log` and `-st
 **Cause**
 
 1. The supervisor is not running, for example because `operator` is not logged in.
-2. The supervisor stopped at startup. It exits when the NAS mount is not there after 120 seconds, or when `timeout` from coreutils is missing. launchd starts it again after 30 seconds.
+2. The supervisor stopped at startup. It exits when the NAS mount is not there after 120 seconds, or when `gtimeout` from coreutils is missing. launchd starts it again after 30 seconds.
 3. The VM or the container failed to start, and the supervisor retries each cycle.
 4. A `podman` command hung. The supervisor kills it after 60 seconds (180 seconds for machine commands) and retries on the next cycle.
 
@@ -30,14 +30,14 @@ sudo cat /Users/operator/.local/state/<hostname>-supervisor-status.json
 
 - `200` from `curl` means Transmission answers on loopback. If the browser still fails, the problem is in Caddy. See [Remote access](remote-access.md).
 - A healthy supervisor shows `state = running` and has never exited. A `last exit code` with a low `runs` count and `state = not running` means it stopped.
-- In the supervisor log, `FATAL: NFS mount not available` means the NAS mount is missing. `FATAL: timeout(1) not found` means coreutils is missing. `TIMEOUT: 'podman ...' exceeded` means a podman command hung. `ensure_machine failed` or `ensure_container failed` names the step that failed.
+- In the supervisor log, `FATAL: NFS mount not available` means the NAS mount is missing. `FATAL: gtimeout not found` means coreutils is missing. `cannot execute gtimeout or podman` means one of those programs disappeared while the supervisor was running. The supervisor leaves the VM alone and retries. `TIMEOUT: 'podman ...' exceeded` means a podman command hung. `ensure_machine failed` or `ensure_container failed` names the step that failed.
 - In the status file, `consecutive_failures` counts failed cycles, and `updated_at` is the time of the last cycle in epoch seconds.
 
 **Fix**
 
 1. If `operator` is not logged in, restart the Mac mini.
 2. If the NAS mount is missing, fix it first. See [Plex libraries are empty or files show as unavailable](plex.md#plex-libraries-are-empty-or-files-show-as-unavailable).
-3. If coreutils is missing, install it with `brew install coreutils`.
+3. If coreutils is missing, install it with `brew install coreutils`. If the log shows `cannot execute gtimeout or podman`, make sure that both formulas are installed, then run `/usr/local/bin/<hostname>-stable-sign.sh` to refresh the signed copies.
 4. If the supervisor is not running, restart it:
 
     ```bash
