@@ -17,7 +17,9 @@ concurrency:
 
 jobs:
   bats:
-    runs-on: macos-latest
+    # MIMOLETTE's macOS pool; forks and Dependabot stay on GitHub-hosted.
+    # Why each clause: dev-env docs/runbooks/swm-macos-runner.md, "Routing".
+    runs-on: ${{ (((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) || github.actor == 'dependabot[bot]' || github.event.pull_request.user.login == 'dependabot[bot]') && 'macos-latest') || vars.SWM_MACOS_RUNNER || 'macos-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

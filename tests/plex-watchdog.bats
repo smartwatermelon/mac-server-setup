@@ -137,7 +137,7 @@ source_ctl_functions() {
     -e 's/__HOSTNAME__/TESTHOST/g' \
     -e 's/__MONITORING_EMAIL__/test@example.com/g' \
     -e "s|^CONFIG_DIR=.*|CONFIG_DIR=\"${CONFIG_DIR}\"|" \
-    "${CTL_TEMPLATE}" || true; } | sed '/^case "\${1:-}"/,$ d' >"${tmp}"
+    "${CTL_TEMPLATE}" || true; } | sed "/^case \"\\\${1:-}\"/,\$ d" >"${tmp}"
   # shellcheck source=/dev/null
   source "${tmp}"
 }
@@ -252,12 +252,11 @@ EOF
   run parse_prefs_xml "${xml}"
   [ "$status" -eq 0 ]
 
-  # Verify output is sorted by checking first and last entries
-  local first_line last_line
-  first_line=$(echo "$output" | head -1)
-  last_line=$(echo "$output" | tail -1)
-  [[ "$first_line" == "allowMediaDeletion="* ]]
-  [[ "$last_line" == "WanPerStreamMaxUploadRate="* ]]
+  # Compare with sort's own order: it depends on the locale of the run.
+  local resorted
+  resorted=$(sort <<<"$output")
+  [ -n "$output" ]
+  [ "$output" == "$resorted" ]
 }
 
 @test "parse_prefs_xml: extracts correct count of settings" {
@@ -825,8 +824,8 @@ MEDIA_ALERT='\[TESTHOST\] Plex cannot read media files'
   write_curl_mock "${FAKE_BREW}/bin/curl"
   write_msmtp_mock
 
-  CHECKFILES=timeout run run_launchd_cycle
-  CHECKFILES=timeout run run_launchd_cycle
+  CHECKFILES="timeout" run run_launchd_cycle
+  CHECKFILES="timeout" run run_launchd_cycle
   [ "$(subject_count "${MEDIA_ALERT}" || true)" -eq 1 ]
   grep -q "did not answer within" "${MAIL_LOG}"
 }
